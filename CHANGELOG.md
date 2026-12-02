@@ -5,6 +5,20 @@ release dates.
 
 ## Unreleased
 
+### Added
+
+- **Air Traffic Control's rules, shared.** copper-core `air_traffic` reads and
+  writes `air-traffic.json` in the Mac's format (rules from an app or any,
+  for any site, a host and its subdomains, a path under it or a `*`
+  pattern, to a space and a tab, a new window or Little Copper; an
+  Everything else; `adopt` for Arc's rules) and decides where a link from
+  another app goes, with the Try a link line's words. copper-shell-core
+  `peek` is Peek's page script (Shift-click a link, or — with `peek.pins` —
+  a pinned tab's link to another site) and `Shell::loose_page` /
+  `Shell::bring_in` let a page made outside the row (Little Copper's,
+  Peek's) become a tab without loading again. Used by Copper for Windows;
+  not wired into the Linux window yet (copper-browser/Copper#208).
+
 ## 0.7.0 — 2026-11-24
 
 Caught up with the Mac: Tidy, a morning page, pin lights, heavy pages and big pins sleep, a dozen new agent tools, safer agent sign-ins and a faster, surer Jev.
