@@ -1071,7 +1071,8 @@ fn shot(args: &[String]) -> Result<Spec, Early> {
     if arguments.contains_key("frame") && !arguments.contains_key("selector") {
         return wrong("shot --frame goes with --selector");
     }
-    if let Err(problem) = screenshot::ShotArgs::parse(&arguments) {
+    // Whether a frame is reachable is the browser's to say.
+    if let Err(problem) = screenshot::ShotArgs::parse(&arguments, true) {
         return wrong(&problem);
     }
     let jpeg = arguments["type"] == "jpeg";

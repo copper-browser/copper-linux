@@ -7,14 +7,27 @@ pub enum World {
     Page,
     /// A named isolated world (`WKContentWorld.world(name:)`; `world_name = Some(name)`).
     Isolated(&'static str),
+    /// Copper's own world for what it puts into a page to work it
+    /// ([`AGENT_WORLD`], the Mac's `WKContentWorld.copper`) where the engine
+    /// keeps one ([`World::name_in`]); the page's world elsewhere.
+    Agent,
 }
 
 impl World {
-    /// The WebKitGTK `world_name` argument: `None` for the page world.
+    /// The WebKitGTK `world_name` argument: `None` for the page world, and
+    /// for [`World::Agent`] (WebKitGTK keeps a named world only while
+    /// something holds it, so the helper's globals would not outlive a call).
     pub fn name(self) -> Option<&'static str> {
+        self.name_in(false)
+    }
+
+    /// The world name on an engine that does (`isolates`) or does not keep
+    /// Copper's own world for [`World::Agent`] scripts.
+    pub fn name_in(self, isolates: bool) -> Option<&'static str> {
         match self {
             World::Page => None,
             World::Isolated(name) => Some(name),
+            World::Agent => isolates.then_some(AGENT_WORLD),
         }
     }
 }
@@ -49,6 +62,13 @@ pub enum Kind {
 
 /// The canvas frame reporter's isolated world (`CanvasHost.frameWorld`).
 pub const FRAME_WORLD: &str = "CopperCanvasFrames";
+
+/// Copper's own world for what it puts into a page to work it (Mac
+/// `WKContentWorld.copper`, Frames.swift): the agent's helper
+/// (`window.__copper`), Jev's (`window.__jevFast`), the trail. The page's
+/// scripts can't see or replace them; the DOM is shared. Only
+/// `browser_evaluate` and the console recorder stay in the page's world.
+pub const AGENT_WORLD: &str = "CopperAgent";
 
 macro_rules! scripts {
     ($( $(#[$doc:meta])* $variant:ident = $file:literal, $kind:expr, $world:expr, $requires:expr; )*) => {
@@ -99,59 +119,70 @@ use Injection::{DocumentEnd, DocumentStart};
 use Kind::{AsyncCall, Call, Installer, UserScript};
 use World::Page;
 
+const AGENT: World = World::Agent;
 const HELPER: Option<Script> = Some(Script::PageHelper);
 const JEV: Option<Script> = Some(Script::JevFast);
 const TRAIL: Option<Script> = Some(Script::TrailLayer);
 
 scripts! {
     // ---- MCP page tools (Fork/MCP/Page.swift, Tools.swift) ----
-    /// `window.__copper`: snapshot with refs, find, rect, setValue, select, fill, click, … and console capture.
-    PageHelper = "page/helper.js", Installer, Page, None;
+    /// `window.__copper`: snapshot with refs, find, rect, setValue, select, fill, click, frames (`where`, `frameBox`), `mark`, …
+    PageHelper = "page/helper.js", Installer, AGENT, None;
     /// `browser_snapshot`: the Playwright-shaped accessibility tree with `[ref=eN]`.
-    Snapshot = "page/snapshot.js", Call, Page, HELPER;
+    Snapshot = "page/snapshot.js", Call, AGENT, HELPER;
+    /// One document's part of a snapshot with frames: where it is, its text
+    /// (refs prefixed `fN:` in a frame) and which lines are its frames.
+    SnapshotPart = "page/snapshot_part.js", Call, AGENT, HELPER;
+    /// The document's place among the page's frames (`[]`: the page).
+    Where = "page/where.js", Call, AGENT, HELPER;
+    /// Where one of the document's frames starts, scrolled to the point about to be used.
+    FrameBox = "page/frame_box.js", Call, AGENT, HELPER;
+    /// `browser_evaluate` with a ref: the element marked for the page's world.
+    Mark = "page/mark.js", Call, AGENT, HELPER;
     /// Scroll a target into view; its rect in viewport CSS pixels (`Page.prepare`).
-    Rect = "page/rect.js", Call, Page, HELPER;
+    Rect = "page/rect.js", Call, AGENT, HELPER;
     /// Document height for a full-page screenshot, capped at 20000.
-    DocumentHeight = "page/document_height.js", Call, Page, None;
+    DocumentHeight = "page/document_height.js", Call, AGENT, None;
     /// Scroll position and document size, for a screenshot of part of the page.
-    Metrics = "page/metrics.js", Call, Page, None;
+    Metrics = "page/metrics.js", Call, AGENT, None;
     /// DOM click (no real input available).
-    Click = "page/click.js", Call, Page, HELPER;
+    Click = "page/click.js", Call, AGENT, HELPER;
     /// DOM hover.
-    Hover = "page/hover.js", Call, Page, HELPER;
+    Hover = "page/hover.js", Call, AGENT, HELPER;
     /// `browser_mouse_click_xy`: what is at a viewport point, `tag#id "label"` (`''` off the viewport).
-    ElementAt = "page/element_at.js", Call, Page, None;
+    ElementAt = "page/element_at.js", Call, AGENT, None;
     /// `browser_mouse_click_xy` without real input: DOM pointer and mouse events at the point.
-    ClickAt = "page/click_at.js", Call, Page, None;
+    ClickAt = "page/click_at.js", Call, AGENT, None;
     /// Focus a target.
-    Focus = "page/focus.js", Call, Page, HELPER;
+    Focus = "page/focus.js", Call, AGENT, HELPER;
     /// Native-setter typing + input/change events.
-    SetValue = "page/set_value.js", Call, Page, HELPER;
+    SetValue = "page/set_value.js", Call, AGENT, HELPER;
     /// Submit the target's form (or Enter).
-    Submit = "page/submit.js", Call, Page, HELPER;
+    Submit = "page/submit.js", Call, AGENT, HELPER;
     /// `browser_fill_form`, one field.
-    Fill = "page/fill.js", Call, Page, HELPER;
+    Fill = "page/fill.js", Call, AGENT, HELPER;
     /// `browser_press_key` without real input.
-    Key = "page/key.js", Call, Page, HELPER;
+    Key = "page/key.js", Call, AGENT, HELPER;
     /// `browser_select_option`.
-    Select = "page/select.js", Call, Page, HELPER;
+    Select = "page/select.js", Call, AGENT, HELPER;
     /// `browser_drag` without real input.
-    Drag = "page/drag.js", Call, Page, HELPER;
+    Drag = "page/drag.js", Call, AGENT, HELPER;
     /// `browser_file_upload` with `ref`: files dropped on a drop zone.
-    Drop = "page/drop.js", Call, Page, HELPER;
+    Drop = "page/drop.js", Call, AGENT, HELPER;
     /// `browser_wait_for` text / textGone poll.
-    HasText = "page/has_text.js", Call, Page, None;
+    HasText = "page/has_text.js", Call, AGENT, None;
     /// `browser_scroll`.
-    Scroll = "page/scroll.js", Call, Page, HELPER;
+    Scroll = "page/scroll.js", Call, AGENT, HELPER;
     /// `browser_get_text` (and Agent/jev_extract's whole-page text).
-    Text = "page/text.js", Call, Page, HELPER;
-    /// `browser_console_messages`: the captured log as a JSON string.
-    Console = "page/console.js", Call, Page, HELPER;
+    Text = "page/text.js", Call, AGENT, HELPER;
+    /// `browser_console_messages`: the recorder's log as a JSON string (the
+    /// recorder put in first if the page lacks it).
+    Console = "page/console.js", Call, Page, Some(Script::ConsoleEarly);
     /// `browser_find`.
-    FindText = "page/find_text.js", Call, Page, HELPER;
+    FindText = "page/find_text.js", Call, AGENT, HELPER;
     /// `browser_evaluate`: the agent's function (or expression), with the
-    /// element behind a ref; a Promise awaited, the answer as text.
-    Element = "page/element.js", Call, Page, HELPER;
+    /// element [`Script::Mark`] marked; a Promise awaited, the answer as text.
+    Element = "page/element.js", Call, Page, None;
     /// The helper's console capture from document start (`window.__copperLogs`),
     /// so `browser_console_messages` also has what the page logged while loading.
     ConsoleEarly = "page/console_early.js", UserScript(DocumentStart, MainFrame), Page, None;
@@ -160,61 +191,61 @@ scripts! {
 
     // ---- Jev (Fork/MCP/Ultrafast.swift) ----
     /// `window.__jevFast`: observe, marker, check, resolve, covered, reveal, insert, arm, settle, …
-    JevFast = "jev/fast.js", Installer, Page, None;
+    JevFast = "jev/fast.js", Installer, AGENT, None;
     /// The page as Jev sees it (`jev_observe`).
-    JevObserve = "jev/observe.js", Call, Page, JEV;
+    JevObserve = "jev/observe.js", Call, AGENT, JEV;
     /// The same read for a goal (offscreen links it names) and `deep` (shadow roots, frames).
-    JevObserveFor = "jev/observe_for.js", Call, Page, JEV;
+    JevObserveFor = "jev/observe_for.js", Call, AGENT, JEV;
     /// Settle after an action, then read: one round trip; null without the helpers.
-    JevSettleRead = "jev/settle_read.js", AsyncCall, Page, None;
+    JevSettleRead = "jev/settle_read.js", AsyncCall, AGENT, None;
     /// Whole-page freshness marker.
-    JevMarker = "jev/marker.js", Call, Page, JEV;
+    JevMarker = "jev/marker.js", Call, AGENT, JEV;
     /// `[page_key, guard]` for one node.
-    JevCheck = "jev/check.js", Call, Page, JEV;
+    JevCheck = "jev/check.js", Call, AGENT, JEV;
     /// Where to put the input for an action, now (or null); does a select in full.
-    JevResolve = "jev/resolve.js", Call, Page, JEV;
+    JevResolve = "jev/resolve.js", Call, AGENT, JEV;
     /// DOM click on a node.
-    JevDomClick = "jev/dom_click.js", Call, Page, JEV;
+    JevDomClick = "jev/dom_click.js", Call, AGENT, JEV;
     /// Focus a node and select its text.
-    JevSelectAll = "jev/select_all.js", Call, Page, JEV;
+    JevSelectAll = "jev/select_all.js", Call, AGENT, JEV;
     /// Native-setter value on a node.
-    JevSetValue = "jev/set_value.js", Call, Page, JEV;
+    JevSetValue = "jev/set_value.js", Call, AGENT, JEV;
     /// Wait for the page to settle after an action (≤ 400 ms): `{ms, capped, why}`.
-    JevSettle = "jev/settle.js", AsyncCall, Page, None;
+    JevSettle = "jev/settle.js", AsyncCall, AGENT, None;
     /// Scroll an offscreen link into view before its click.
-    JevReveal = "jev/reveal.js", Call, Page, JEV;
+    JevReveal = "jev/reveal.js", Call, AGENT, JEV;
     /// The offered nodes something else is drawn over.
-    JevCovered = "jev/covered.js", Call, Page, JEV;
+    JevCovered = "jev/covered.js", Call, AGENT, JEV;
     /// Type as one trusted edit; what the field holds now.
-    JevInsert = "jev/insert.js", Call, Page, JEV;
+    JevInsert = "jev/insert.js", Call, AGENT, JEV;
     /// A search box that is its form's only field: Return is next.
-    JevLoneSearch = "jev/lone_search.js", Call, Page, JEV;
+    JevLoneSearch = "jev/lone_search.js", Call, AGENT, JEV;
     /// Submit a node's form.
-    JevSubmit = "jev/submit.js", Call, Page, JEV;
+    JevSubmit = "jev/submit.js", Call, AGENT, JEV;
     /// Before a click or a Return: listen for whether it leaves the document.
-    JevArm = "jev/arm.js", Call, Page, JEV;
+    JevArm = "jev/arm.js", Call, AGENT, JEV;
     /// What `arm` heard: "armed", "true" or "false".
-    JevLeaving = "jev/leaving.js", Call, Page, None;
+    JevLeaving = "jev/leaving.js", Call, AGENT, None;
     /// Whether a form went in since `arm` (cleared as read).
-    JevFired = "jev/fired.js", Call, Page, None;
+    JevFired = "jev/fired.js", Call, AGENT, None;
     /// Address, scroll and field values.
-    JevPageKey = "jev/page_key.js", Call, Page, JEV;
+    JevPageKey = "jev/page_key.js", Call, AGENT, JEV;
     /// `''` while the helpers' document is still there, else `document.readyState`.
-    JevReadyState = "jev/ready_state.js", Call, Page, None;
+    JevReadyState = "jev/ready_state.js", Call, AGENT, None;
     /// Scroll by a delta, instantly.
-    JevScrollBy = "jev/scroll_by.js", Call, Page, None;
+    JevScrollBy = "jev/scroll_by.js", Call, AGENT, None;
     /// `watch`: resolves on the page's first change (outside the trail), or at `ms`.
-    JevWaitChange = "jev/wait_change.js", AsyncCall, Page, None;
+    JevWaitChange = "jev/wait_change.js", AsyncCall, AGENT, None;
 
     // ---- Trails (Fork/MCP/Trail.swift) ----
     /// `window.__jevTrail`: the cosmetic SVG layer that draws the agent's moves.
-    TrailLayer = "trail/layer.js", Installer, Page, None;
+    TrailLayer = "trail/layer.js", Installer, AGENT, None;
     /// Glide the pointer to a point; resolves on arrival.
-    TrailGlide = "trail/glide.js", AsyncCall, Page, TRAIL;
+    TrailGlide = "trail/glide.js", AsyncCall, AGENT, TRAIL;
     /// One fire-and-forget call into the layer (target, click, typed, scroll, seen, wait).
-    TrailFire = "trail/fire.js", Call, Page, TRAIL;
+    TrailFire = "trail/fire.js", Call, AGENT, TRAIL;
     /// Take the layer off the page.
-    TrailClear = "trail/clear.js", Call, Page, None;
+    TrailClear = "trail/clear.js", Call, AGENT, None;
 
     // ---- Perf probe (Fork/MCP/Probe.swift) ----
     /// `browser_perf_probe`: samples rAF, DOM churn, animations, filters, … for N seconds.

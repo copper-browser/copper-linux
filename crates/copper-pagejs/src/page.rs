@@ -125,6 +125,87 @@ pub fn snapshot(selector: Option<&str>, interactive: bool, limit: u32) -> Call<S
     )
 }
 
+/// One document's snapshot for putting frames together (`Frames.parts`):
+/// refs carry `prefix` (`f2:` in frame f2, `""` in the page), and each line
+/// that is an `<iframe>` says which of the document's frames it is.
+pub fn snapshot_part(
+    selector: Option<&str>,
+    interactive: bool,
+    limit: u32,
+    prefix: &str,
+) -> Call<SnapshotPart> {
+    Call::new(
+        Script::SnapshotPart,
+        json!({ "selector": selector.unwrap_or(""), "interactive": interactive, "limit": limit, "prefix": prefix }),
+    )
+}
+
+/// [`snapshot_part`]'s answer.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct SnapshotPart {
+    /// Where the document is: its index among its parent's frames at each
+    /// level from the top ([`where_`]); `[]` for the page.
+    #[serde(default)]
+    pub at: Vec<u32>,
+    pub shot: Shot,
+}
+
+/// A document's snapshot text and its frame lines.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Shot {
+    pub text: String,
+    #[serde(default)]
+    pub frames: Vec<FrameLine>,
+}
+
+/// A line of a snapshot that is an `<iframe>`: which line, and which of the
+/// document's frames (`window[at]`) it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct FrameLine {
+    pub line: usize,
+    pub at: u32,
+}
+
+/// The document's place among the page's frames (`[]` for the page itself).
+pub fn where_() -> Call<Vec<u32>> {
+    Call::new(Script::Where, json!({}))
+}
+
+/// Where the document's frame `at` starts in its viewport (CSS px), after
+/// scrolling the point (`x`, `y`) of that frame into view; with `hit`, the
+/// frame must be what is at that point.
+pub fn frame_box(at: u32, x: f64, y: f64, hit: bool) -> Call<FrameBox> {
+    Call::new(
+        Script::FrameBox,
+        json!({ "at": at, "x": x, "y": y, "hit": hit }),
+    )
+}
+
+/// [`frame_box`]'s answer.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum FrameBox {
+    Found {
+        x: f64,
+        y: f64,
+    },
+    Missing {
+        error: String,
+        #[serde(default)]
+        cover: Option<String>,
+    },
+}
+
+/// Mark the element behind `reference` with `token` for [`evaluate`]
+/// (which runs in the page's world, where refs mean nothing); false when
+/// it is gone.
+pub fn mark(reference: &str, token: &str) -> Call<bool> {
+    Call::new(
+        Script::Mark,
+        json!({ "target": Locator::Ref(reference.into()).script(), "token": token }),
+    )
+}
+
 /// Scroll into view and measure (`Page.prepare`). With `hit` (anything
 /// about to be clicked or typed into), the point at its middle must be the
 /// element's own, or it is [`Located::Missing`] saying what is in the way.
@@ -292,16 +373,17 @@ pub fn find_text(needle: &str) -> Call<String> {
     Call::new(Script::FindText, json!({ "needle": needle }))
 }
 
-/// `browser_evaluate`: the agent's function — called with the element behind
-/// `reference`, or with nothing — or a plain expression. A Promise is
-/// awaited; the answer is a string as it is, anything else as JSON text. The
-/// function text is the agent's own code and is necessarily spliced in, as
-/// on the Mac.
-pub fn evaluate(function: &str, reference: Option<&str>) -> Call<Value> {
-    let target = reference.map(|r| Locator::Ref(r.into()).script());
+/// `browser_evaluate`: the agent's function — called with the element
+/// [`mark`] marked (`marked`: its token and the ref, for the error when it
+/// is gone), or with nothing — or a plain expression, in the page's own
+/// world. A Promise is awaited; the answer is a string as it is, anything
+/// else as JSON text. The function text is the agent's own code and is
+/// necessarily spliced in, as on the Mac.
+pub fn evaluate(function: &str, marked: Option<(&str, &str)>) -> Call<Value> {
+    let (token, label) = marked.unwrap_or_default();
     Call::custom(
         Script::Element,
-        json!({ "target": target.unwrap_or_default() }),
+        json!({ "token": token, "label": label }),
         function.to_string(),
     )
 }

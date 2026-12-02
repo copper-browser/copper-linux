@@ -22,6 +22,7 @@ pub fn main() {
         case!(mcp_console_from_document_start),
         case!(mcp_rect_on_smooth_scroll_page),
         case!(mcp_expression_path),
+        case!(mcp_frames_parts_and_places),
         case!(mcp_evaluate_awaits_and_takes_expressions),
         case!(mcp_click_names_what_is_in_the_way),
         case!(mcp_locked_fields_are_errors),
@@ -173,8 +174,7 @@ async fn mcp_sequence_matches_mac(h: &H) -> Res {
         h.run(&page::snapshot(None, true, 600)).await?,
     )?;
     let evaluate = async |function: &str, reference: Option<&str>| -> Result<String, String> {
-        let call = page::evaluate(function, reference);
-        let json = h.run_json(&call).await?;
+        let json = h.evaluate(function, reference).await?;
         let value: Option<Value> = json.map(|j| serde_json::from_str(&j).unwrap());
         Ok(render(value.as_ref()))
     };
@@ -483,14 +483,61 @@ async fn mcp_expression_path(h: &H) -> Res {
     Ok(())
 }
 
+/// Frames (copper_mcp::frames): a snapshot marks each frame's line with
+/// which of the document's frames it is, a frame says where it is, and its
+/// parent says where it starts; refs carry the frame's prefix.
+async fn mcp_frames_parts_and_places(h: &H) -> Res {
+    h.load("frames.html").await?;
+    let top = h.run(&page::snapshot_part(None, false, 600, "")).await?;
+    ensure_eq!(top.at, Vec::<u32>::new());
+    ensure_eq!(
+        top.shot.text,
+        "- iframe \"copper-frame:one\"\n- iframe \"not-a-board-frame\""
+    );
+    ensure_eq!(
+        top.shot.frames,
+        vec![
+            page::FrameLine { line: 0, at: 0 },
+            page::FrameLine { line: 1, at: 1 }
+        ]
+    );
+    // The second frame's viewport starts inside its border, beside the first.
+    let page::FrameBox::Found { x, y } = h.run(&page::frame_box(1, 10.0, 10.0, true)).await? else {
+        return Err("no box for frame 1".into());
+    };
+    let want = h
+        .js("(() => { const r = document.querySelectorAll('iframe')[1].getBoundingClientRect(); return [r.left + 2, r.top + 2]; })()")
+        .await?;
+    ensure_eq!(Some(x), want[0].as_f64());
+    ensure_eq!(Some(y), want[1].as_f64());
+    let gone = h.run(&page::frame_box(7, 1.0, 1.0, false)).await?;
+    ensure!(matches!(gone, page::FrameBox::Missing { .. }), "{gone:?}");
+    // Inside the frame (same origin, so the page can run the call there).
+    let inside = format!(
+        "window[1].eval({})",
+        serde_json::to_string(&page::where_().expression()).unwrap()
+    );
+    ensure_eq!(h.js(&inside).await?, json!([1]));
+    let inside = format!(
+        "window[1].eval({})",
+        serde_json::to_string(&page::snapshot_part(None, false, 600, "f3:").expression()).unwrap()
+    );
+    ensure_eq!(
+        h.js(&inside).await?,
+        json!({ "at": [1], "shot": { "text": "- text \"Inside a frame\"", "frames": [] } })
+    );
+    Ok(())
+}
+
 /// Mac #181: browser_evaluate awaits a Promise, takes a plain expression,
 /// answers text (a string as is, the rest as JSON), and a thrown error comes
 /// back with its own message.
 async fn mcp_evaluate_awaits_and_takes_expressions(h: &H) -> Res {
     h.load("mcp.html").await?;
     let evaluate = async |function: &str, reference: Option<&str>| -> Result<String, String> {
-        let value = h.run(&page::evaluate(function, reference)).await?;
-        Ok(render(Some(&value)))
+        let json = h.evaluate(function, reference).await?;
+        let value: Option<Value> = json.map(|j| serde_json::from_str(&j).unwrap());
+        Ok(render(value.as_ref()))
     };
     ensure_eq!(
         evaluate("document.title", None).await?,

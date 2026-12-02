@@ -384,6 +384,37 @@ pub trait PageView: Clone + 'static {
     /// one position per web context, so there it is every page's.
     fn set_geolocation(&self, position: Option<GeoPosition>);
 
+    // -- Copper's own world and frames (agents; Mac `Frames.swift`) ----------------
+    /// Whether the engine keeps Copper's own isolated world for the scripts it
+    /// puts into a page to work it (`copper_pagejs::World::Agent`,
+    /// `copper_pagejs::AGENT_WORLD`): their globals outlive a call and the
+    /// page's scripts can't see them. `false`: they run in the page's world.
+    const AGENT_WORLD: bool = false;
+    /// Whether [`PageView::frames`] and [`PageView::call_async_in_frame`]
+    /// reach the page's frames. `false`: there are none to name.
+    const FRAMES: bool = false;
+    /// The frames below the main frame that script can run in now, by
+    /// number: 1, 2, … in the order the engine first saw them, never
+    /// reused on this page. At most a page's worth (40).
+    fn frames(&self) -> LocalFuture<Vec<u32>> {
+        Box::pin(std::future::ready(Vec::new()))
+    }
+    /// [`PageView::call_async`] in frame `frame` (a number from
+    /// [`PageView::frames`]). [`EngineError::NotFound`] when the page has no
+    /// such frame now.
+    fn call_async_in_frame(
+        &self,
+        frame: u32,
+        body: &str,
+        args: &JsonMap,
+        world: &World,
+    ) -> LocalFuture<Result<JsonValue>> {
+        let _ = (body, args, world);
+        Box::pin(std::future::ready(Err(EngineError::NotFound(format!(
+            "frame f{frame}: this engine runs script in the main frame only"
+        )))))
+    }
+
     // -- tools -------------------------------------------------------------------
     /// Open the web inspector (needs `PageOptions::developer_extras`).
     fn show_inspector(&self);

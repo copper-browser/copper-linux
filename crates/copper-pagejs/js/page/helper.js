@@ -3,20 +3,6 @@
 function () {
   if (window.__copper) return true;
   var refs = new Map(), byRef = new Map(), next = 1;
-  // Linux: page/console_early.js may have been capturing since the document
-  // started; keep its log rather than hooking console a second time.
-  var logs = Array.isArray(window.__copperLogs) ? window.__copperLogs : null;
-  if (!logs) {
-  logs = [];
-  ['log', 'warn', 'error', 'info'].forEach(function (level) {
-    var original = console[level];
-    console[level] = function () {
-      try { logs.push({ level: level, text: Array.prototype.map.call(arguments, function (a) { try { return typeof a === 'string' ? a : JSON.stringify(a); } catch (e) { return String(a); } }).join(' ') }); if (logs.length > 200) logs.shift(); } catch (e) {}
-      return original.apply(console, arguments);
-    };
-  });
-  window.addEventListener('error', function (e) { logs.push({ level: 'error', text: String(e.message) }); });
-  }
 
   function ref(el) {
     var r = refs.get(el);
@@ -118,6 +104,8 @@ function () {
       var w = el.ownerDocument && el.ownerDocument.defaultView, kept = w && w.__copperSecretFields;
       if (kept && typeof kept.has === 'function' && kept.has(el)) return true;
     } catch (e) {}
+    // The same mark, read from Copper's own world (forms/relay.js's set is the page world's).
+    if (el.hasAttribute('data-copper-secret')) return true;
     if (el.tagName === 'INPUT' && (String(el.type).toLowerCase() === 'password' || String(el.getAttribute('type') || '').toLowerCase() === 'password')) return true;
     return /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\s|$)/i.test(el.getAttribute('autocomplete') || '');
   }
@@ -135,10 +123,14 @@ function () {
     if (document.activeElement === el) out.push('[active]');
     return out.join(' ');
   }
-  function snapshot(selector, interactiveOnly, limit) {
+  // `prefix`: the frame's name on every ref (f2:e7), '' in the page itself.
+  // Answers the text and which of its lines are frames (`at`: the place
+  // among this document's frames), so each frame's own snapshot can go
+  // under its line (copper_mcp::frames::stitch).
+  function snapshot(selector, interactiveOnly, limit, prefix) {
     var root = selector ? find(selector.indexOf(':') > 0 ? selector : 'css:' + selector) : document.body;
-    if (!root) return 'nothing matches ' + selector;
-    var lines = [], count = 0;
+    if (!root) return { text: 'nothing matches ' + selector, frames: [] };
+    var lines = [], count = 0, frames = [];
     function walk(el, depth) {
       if (count >= limit) return;
       if (!(el instanceof Element)) return;
@@ -153,12 +145,22 @@ function () {
       for (var i = 0; i < el.childNodes.length; i++) { var n = el.childNodes[i]; if (n.nodeType === 3) ownText += n.textContent; }
       ownText = ownText.replace(/\s+/g, ' ').trim();
       var landmark = /navigation|main|banner|contentinfo|complementary|form|dialog|region|article|list|table|heading/.test(r);
+      var framed = shown && (tag === 'IFRAME' || tag === 'FRAME') ? frameIndex(el) : -1;
+      // A frame too small to show anything is a tracker or a bridge, not part of the page.
+      if (framed >= 0) { var box = el.getBoundingClientRect(); if (box.width < 8 || box.height < 8) return; }
+      if (framed >= 0) {
+        var title = el.getAttribute('title') || el.getAttribute('aria-label') || el.getAttribute('name') || '';
+        frames.push({ line: lines.length, at: framed });
+        lines.push('  '.repeat(Math.min(depth, 12)) + '- iframe' + (title ? ' ' + JSON.stringify(title.slice(0, 120)) : ''));
+        count++;
+        return;
+      }
       var emit = inter || (!interactiveOnly && shown && (landmark || (ownText && r === 'text') || (r === 'img' && nm)));
       if (emit) {
         var line = '  '.repeat(Math.min(depth, 12)) + '- ' + (r || 'generic');
         var label = inter || r === 'heading' || r === 'img' ? nm : landmark ? (el.getAttribute('aria-label') || '') : ownText;
         if (label) line += ' ' + JSON.stringify(label.length > 120 ? label.slice(0, 117) + '…' : label);
-        if (inter) line += ' [ref=' + ref(el) + ']';
+        if (inter) line += ' [ref=' + (prefix || '') + ref(el) + ']';
         var a = attrs(el); if (a) line += ' ' + a;
         if (!inter && r === 'text' && !landmark && lines.length && lines[lines.length - 1].endsWith(line.trim())) { /* skip duplicate */ } else { lines.push(line); count++; }
       }
@@ -169,7 +171,65 @@ function () {
     }
     walk(root, 0);
     if (count >= limit) lines.push('… (truncated at ' + limit + ' nodes; pass a selector or interactive: true for less)');
-    return lines.join('\n');
+    return { text: lines.join('\n'), frames: frames };
+  }
+  // Frames. Windows compare across origins, so a frame can say where it
+  // is and its parent which element holds it without reading each other.
+  function frameIndex(el) {
+    try { for (var i = 0; i < window.length; i++) if (window[i] === el.contentWindow) return i; } catch (e) {}
+    return -1;
+  }
+  // This document's place: its index among its parent's frames, at each level from the top. [] for the page.
+  function where() {
+    var path = [];
+    try {
+      for (var w = window; w !== w.parent; w = w.parent) {
+        var at = -1;
+        for (var i = 0; i < w.parent.length; i++) if (w.parent[i] === w) { at = i; break; }
+        if (at < 0) return [];
+        path.unshift(at);
+      }
+    } catch (e) { return []; }
+    return path;
+  }
+  // Where frame `at`'s viewport starts in this one's, after bringing the
+  // point (x, y of the frame's viewport) into view; with `hitTest`, the
+  // frame must be what is at that point here.
+  function frameBox(at, x, y, hitTest) {
+    var el = null;
+    // Through open shadow roots too: a component can hold the frame.
+    (function look(root) {
+      var all = root.querySelectorAll('iframe, frame');
+      for (var i = 0; i < all.length && !el; i++) if (frameIndex(all[i]) === at) el = all[i];
+      if (el) return;
+      var every = root.querySelectorAll('*');
+      for (var j = 0; j < every.length && !el; j++) if (every[j].shadowRoot) look(every[j].shadowRoot);
+    })(document);
+    if (!el) return { error: 'its frame is not on the page any more' };
+    function box() {
+      var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      return { x: r.left + el.clientLeft + (parseFloat(cs.paddingLeft) || 0), y: r.top + el.clientTop + (parseFloat(cs.paddingTop) || 0) };
+    }
+    var b = box(), px = b.x + x, py = b.y + y;
+    if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      b = box(); px = b.x + x; py = b.y + y;
+      if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) { window.scrollBy({ left: px - innerWidth / 2, top: py - innerHeight / 2, behavior: 'instant' }); b = box(); px = b.x + x; py = b.y + y; }
+    }
+    if (!hitTest) return b;
+    var hit = px >= 0 && py >= 0 && px < innerWidth && py < innerHeight ? deepAt(px, py) : null;
+    if (hit === el) return b;
+    if (!hit) return { error: 'its frame is outside the visible page', blocked: true };
+    return { error: 'covered by ' + describe(hit) + ' (it is on top of the frame, and would get the click)', blocked: true, cover: describe(hit) };
+  }
+  // browser_evaluate runs in the page's world, which has no refs: the
+  // element is handed over by an attribute the function's wrapper takes
+  // off again (page/element.js).
+  function mark(spec, token) {
+    var el = find(spec);
+    if (!el) return false;
+    el.setAttribute('data-copper-eval', token);
+    return true;
   }
   // The element at a point, through open shadow roots.
   function deepAt(x, y) {
@@ -207,7 +267,7 @@ function () {
     var r = el.getBoundingClientRect();
     // A tiny or offscreen box means a wrapper; the first sized child is the thing.
     if ((r.width < 2 || r.height < 2) && el.firstElementChild) r = el.firstElementChild.getBoundingClientRect();
-    var out = { x: r.left, y: r.top, width: r.width, height: r.height };
+    var out = { x: r.left, y: r.top, width: r.width, height: r.height, at: where() };
     if (!hitTest || el.tagName === 'OPTION') return out;
     var x = r.left + r.width / 2, y = r.top + r.height / 2;
     var hit = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? deepAt(x, y) : null;
@@ -374,6 +434,6 @@ function () {
     }
     return out.length ? out.join('\n') : 'no visible text matches ' + JSON.stringify(needle);
   }
-  window.__copper = { snapshot: snapshot, find: find, rect: rect, setValue: setValue, select: select, fill: fill, click: click, hover: hover, focus: focus, submit: submit, key: key, drag: drag, drop: drop, scroll: scroll, text: text, findText: findText, console: function () { return logs; } };
+  window.__copper = { snapshot: snapshot, find: find, rect: rect, setValue: setValue, select: select, fill: fill, click: click, hover: hover, focus: focus, submit: submit, key: key, drag: drag, drop: drop, scroll: scroll, text: text, findText: findText, where: where, frameBox: frameBox, mark: mark };
   return true;
 }

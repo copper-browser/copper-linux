@@ -102,7 +102,8 @@ fn optional_number(args: &Map<String, Value>, key: &str) -> Result<Option<f64>, 
 
 impl ShotArgs {
     /// Read and check the arguments; the error is the agent's to read.
-    pub fn parse(args: &Map<String, Value>) -> Result<ShotArgs, String> {
+    /// `frames`: the engine reaches frames, so a selector may name one.
+    pub fn parse(args: &Map<String, Value>, frames: bool) -> Result<ShotArgs, String> {
         let reference = text(args, "ref");
         let selector = text(args, "selector");
         let region = args.get("region").filter(|v| !v.is_null());
@@ -113,7 +114,7 @@ impl ShotArgs {
         let subject = if let Some(r) = reference {
             Subject::Ref(r.to_string())
         } else if let Some(css) = selector {
-            if text(args, "frame").is_some() {
+            if !frames && text(args, "frame").is_some() {
                 return Err(NO_FRAMES.into());
             }
             Subject::Selector(css.to_string())
@@ -676,7 +677,7 @@ mod tests {
     }
 
     fn parse(v: Value) -> Result<ShotArgs, String> {
-        ShotArgs::parse(&args(v))
+        ShotArgs::parse(&args(v), false)
     }
 
     #[test]
@@ -738,6 +739,9 @@ mod tests {
         let flat = json!({"x": 1, "y": 1, "width": 0, "height": 4});
         assert_eq!(err(json!({"region": flat})), EMPTY_REGION);
         assert_eq!(err(json!({"selector": "p", "frame": "f2"})), NO_FRAMES);
+        // Where the engine reaches frames, a selector may name one.
+        let framed = ShotArgs::parse(&args(json!({"selector": "p", "frame": "f2"})), true);
+        assert_eq!(framed.unwrap().subject, Subject::Selector("p".into()));
     }
 
     #[test]

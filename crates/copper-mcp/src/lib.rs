@@ -31,6 +31,7 @@ pub mod config;
 pub mod dialogs;
 pub mod downloads;
 pub mod drive;
+pub mod frames;
 pub mod host;
 pub mod input;
 pub mod intelligence;
