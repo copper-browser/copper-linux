@@ -26,11 +26,45 @@ pub struct Visit {
     #[serde(default)]
     pub count: i64,
     pub last: SwiftDate,
+    /// The profiles it was visited in, which alone see it; `None` when it
+    /// was visited in Shared (or before profiles kept their own history),
+    /// which every profile sees (Mac `Visit.profiles`, copper-browser/Copper#225).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+/// Whether a window of `viewer` (`None`: Shared) lists a place the
+/// `profiles` went to (`None`: Shared, everyone's) (`History.sees`).
+pub fn sees(profiles: Option<&[String]>, viewer: Option<&str>) -> bool {
+    match (profiles, viewer) {
+        (None, _) => true,
+        (Some(p), Some(v)) => p.iter().any(|x| x == v),
+        (Some(_), None) => false,
+    }
+}
+
+/// Who sees a place once it is visited again in `profile` — that one too;
+/// Shared makes it everyone's (`History.widened`).
+pub fn widened(profiles: Option<Vec<String>>, profile: Option<&str>) -> Option<Vec<String>> {
+    let (mut p, profile) = (profiles?, profile?);
+    if !p.iter().any(|x| x == profile) {
+        p.push(profile.to_string());
+    }
+    Some(p)
+}
+
 impl Visit {
+    /// Whether `viewer`'s windows list it.
+    pub fn seen_by(&self, viewer: Option<&str>) -> bool {
+        sees(self.profiles.as_deref(), viewer)
+    }
+
+    fn widen(&mut self, profile: Option<&str>) {
+        self.profiles = widened(self.profiles.take(), profile);
+    }
+
     /// A domain credit with no title of its own (`example.com`, not a page).
     pub fn is_front_door_credit(&self) -> bool {
         self.title.is_empty() && !self.key.contains('/')
@@ -88,6 +122,9 @@ pub struct Trace {
 pub struct History {
     visits: HashMap<String, Visit>,
     generation: u64,
+    /// The profile in play (the page in front's; `None`: Shared): what the
+    /// lists and the field show (Mac `Profiles.current`).
+    viewer: Option<String>,
 }
 
 impl History {
@@ -102,7 +139,27 @@ impl History {
         History {
             visits,
             generation: 0,
+            viewer: None,
         }
+    }
+
+    /// The profile in play changed: another profile's places are another
+    /// history, so it is a new generation.
+    pub fn set_viewer(&mut self, viewer: Option<&str>) {
+        if self.viewer.as_deref() != viewer {
+            self.viewer = viewer.map(str::to_string);
+            self.generation += 1;
+        }
+    }
+
+    /// The profile whose places the lists show.
+    pub fn viewer(&self) -> Option<&str> {
+        self.viewer.as_deref()
+    }
+
+    fn seen(&self) -> impl Iterator<Item = &Visit> {
+        let viewer = self.viewer.as_deref();
+        self.visits.values().filter(move |v| v.seen_by(viewer))
     }
 
     /// The list to write: most frecent first, capped at [`HISTORY_CAP`].
@@ -136,18 +193,44 @@ impl History {
         self.visits.get(key)
     }
 
-    /// Every place, in no particular order.
+    /// Every place the profile in play sees, in no particular order.
     pub fn visits(&self) -> impl Iterator<Item = &Visit> {
-        self.visits.values()
+        self.seen()
     }
 
-    /// A visit now. Only `http`/`https`. Returns false when nothing was kept.
+    /// Shared's places only — what Copper Cloud is sent.
+    pub fn shared_visits(&self) -> impl Iterator<Item = &Visit> {
+        self.visits.values().filter(|v| v.profiles.is_none())
+    }
+
+    /// A visit now, in the profile in play. Only `http`/`https`. Returns
+    /// false when nothing was kept.
     pub fn record(&mut self, url: &str, title: &str) -> bool {
-        self.record_at(url, title, SwiftDate::now())
+        let viewer = self.viewer.clone();
+        self.record_in(url, title, viewer.as_deref())
     }
 
-    /// A visit at `now` (for tests and imports with a clock).
+    /// A visit now in `profile` (the tab's; `None`: Shared): its places
+    /// stay its own.
+    pub fn record_in(&mut self, url: &str, title: &str, profile: Option<&str>) -> bool {
+        self.record_at_in(url, title, SwiftDate::now(), profile)
+    }
+
+    /// A visit at `now` (for tests and imports with a clock), in the
+    /// profile in play.
     pub fn record_at(&mut self, url: &str, title: &str, now: SwiftDate) -> bool {
+        let viewer = self.viewer.clone();
+        self.record_at_in(url, title, now, viewer.as_deref())
+    }
+
+    /// A visit at `now` in `profile`.
+    pub fn record_at_in(
+        &mut self,
+        url: &str,
+        title: &str,
+        now: SwiftDate,
+        profile: Option<&str>,
+    ) -> bool {
         let Ok(parsed) = Url::parse(url) else {
             return false;
         };
@@ -168,10 +251,12 @@ impl History {
                 title: String::new(),
                 count: 0,
                 last: now,
+                profiles: profile.map(|p| vec![p.to_string()]),
                 extra: Map::new(),
             });
             home.count += 1;
             home.last = now;
+            home.widen(profile);
         }
         match self.visits.get_mut(&key) {
             Some(seen) => {
@@ -181,6 +266,7 @@ impl History {
                 if !title.is_empty() {
                     seen.title = title.to_string();
                 }
+                seen.widen(profile);
             }
             None => {
                 self.visits.insert(
@@ -191,6 +277,7 @@ impl History {
                         title: title.to_string(),
                         count: 1,
                         last: now,
+                        profiles: profile.map(|p| vec![p.to_string()]),
                         extra: Map::new(),
                     },
                 );
@@ -220,6 +307,8 @@ impl History {
                 if !title.is_empty() && (seen.title.is_empty() || last.0 >= seen.last.0) {
                     seen.title = title.to_string();
                 }
+                // An import or Copper Cloud is Shared's: everyone's now.
+                seen.widen(None);
             }
             None => {
                 self.visits.insert(
@@ -230,6 +319,7 @@ impl History {
                         title: title.to_string(),
                         count,
                         last,
+                        profiles: None,
                         extra: Map::new(),
                     },
                 );
@@ -271,8 +361,7 @@ impl History {
     pub fn search(&self, typed: &str) -> Vec<Trace> {
         let needle = typed.trim().to_lowercase();
         let mut out: Vec<&Visit> = self
-            .visits
-            .values()
+            .seen()
             .filter(|v| !v.is_front_door_credit())
             .filter(|v| {
                 needle.is_empty()
@@ -300,8 +389,7 @@ impl History {
     /// doors alike, one per key, best first.
     pub fn top_sites(&self, limit: usize, now: SwiftDate) -> Vec<Trace> {
         let mut list: Vec<(f64, &Visit)> = self
-            .visits
-            .values()
+            .seen()
             .map(|v| {
                 (
                     v.frecency(now) + if v.key.contains('/') { 0.0 } else { 1.5 },
@@ -329,7 +417,7 @@ impl History {
             return Vec::new();
         }
         let mut scored: Vec<Suggestion> = Vec::new();
-        for v in self.visits.values() {
+        for v in self.seen() {
             let Some(rank) = rank(&v.key, &needle) else {
                 continue;
             };
@@ -479,3 +567,79 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("leboncoin.fr", "leboncoin"),
     ("lemonde.fr", "Le Monde"),
 ];
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Option<Vec<String>> {
+        Some(v.iter().map(|x| x.to_string()).collect())
+    }
+
+    /// Mac `ProfilesTests.history`.
+    #[test]
+    fn each_profile_sees_its_own_places_and_shared_sees_only_shared() {
+        assert!(sees(None, None) && sees(None, Some("Work")));
+        assert!(sees(s(&["Work"]).as_deref(), Some("Work")));
+        assert!(!sees(s(&["Work"]).as_deref(), Some("Home")));
+        assert!(!sees(s(&["Work"]).as_deref(), None));
+        assert_eq!(widened(s(&["Work"]), Some("Home")), s(&["Work", "Home"]));
+        assert_eq!(widened(s(&["Work"]), Some("Work")), s(&["Work"]));
+        assert_eq!(
+            widened(s(&["Work"]), None),
+            None,
+            "Shared makes it everyone's"
+        );
+        assert_eq!(widened(None, Some("Work")), None);
+
+        let now = SwiftDate(800_000_000.0);
+        let mut h = History::new();
+        h.record_at_in("https://work.example/deal", "Deal", now, Some("Work"));
+        h.record_at_in("https://news.example/a", "News", now, None);
+        h.set_viewer(Some("Work"));
+        let keys = |h: &History| {
+            let mut k: Vec<String> = h.search("").into_iter().map(|t| t.key).collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&h), ["news.example/a", "work.example/deal"]);
+        h.set_viewer(Some("Home"));
+        assert_eq!(keys(&h), ["news.example/a"]);
+        assert!(
+            h.suggestions_at("work", 5, now)
+                .iter()
+                .all(|r| r.kind != SuggestionKind::Visited)
+        );
+        assert_eq!(h.visits().count(), 2, "news and its front door");
+        h.set_viewer(None);
+        assert_eq!(keys(&h), ["news.example/a"]);
+        assert_eq!(h.shared_visits().count(), 2);
+        // The front door is the profile's too.
+        assert_eq!(
+            h.get("work.example").and_then(|v| v.profiles.clone()),
+            s(&["Work"])
+        );
+        // Visited again from Home: Home sees it as well.
+        h.record_at_in("https://work.example/deal", "Deal", now, Some("Home"));
+        h.set_viewer(Some("Home"));
+        assert!(keys(&h).contains(&"work.example/deal".to_string()));
+        // A visit from Shared, or an import, makes it everyone's.
+        h.take("https://work.example/deal", "Deal", 1, now);
+        assert_eq!(h.get("work.example/deal").unwrap().profiles, None);
+        // In the file as the Mac writes it; older entries have none.
+        let v = h.get("work.example").unwrap();
+        let text = serde_json::to_string(v).unwrap();
+        assert!(text.contains(r#""profiles":["Work","Home"]"#), "{text}");
+        let old: Visit =
+            serde_json::from_str(r#"{"url":"https://a.example/","key":"a.example","last":1}"#)
+                .unwrap();
+        assert_eq!(old.profiles, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("profiles"));
+        // Switching profiles is a new generation; the same one is not.
+        let g = h.generation();
+        h.set_viewer(Some("Home"));
+        assert_eq!(h.generation(), g);
+        h.set_viewer(Some("Work"));
+        assert!(h.generation() > g);
+    }
+}

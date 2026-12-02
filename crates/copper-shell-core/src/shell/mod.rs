@@ -1305,6 +1305,16 @@ impl<P: Platform> Shell<P> {
     /// Put the selected tab's page on the stage (building it if needed),
     /// or the launch card when the space has nothing open.
     pub fn show_active(&self) {
+        // The profile in play is the page in front's: the lists and the
+        // field show its history (Mac `Profiles.current`).
+        let front = self.front_profile();
+        if self.history().viewer() != front.as_deref() {
+            self.history_mut().set_viewer(front.as_deref());
+        }
+        // …and Settings › Passwords its drawer of the keyring.
+        if let Some(v) = crate::forms::vault() {
+            v.set_front_profile(front);
+        }
         match self.active_id() {
             Some(id) => {
                 let woke = self
@@ -1315,11 +1325,49 @@ impl<P: Platform> Shell<P> {
                 let _ = woke;
                 self.0.browser.borrow_mut().take_events();
                 self.ensure_page(&id);
+                // The other panes of its split are on screen too.
+                for other in self.split_shown().map(|l| l.tabs).unwrap_or_default() {
+                    if other != id {
+                        self.ensure_page(&other);
+                    }
+                }
+                self.0.browser.borrow_mut().take_events();
                 self.view().show_tab(self, Some(&id));
             }
             None => self.view().show_tab(self, None),
         }
         self.view().refresh(self, &Refresh::chrome());
+    }
+
+    /// The profile of the page in front, else of the current space (`None`:
+    /// Shared).
+    pub fn front_profile(&self) -> Option<String> {
+        let b = self.browser();
+        match b.active_id() {
+            Some(id) => b.profile_of(&id),
+            None => b.current_space().profile.clone(),
+        }
+    }
+
+    // MARK: split view
+
+    /// The split on the stage, if the active tab's is showable
+    /// ([`crate::split::shown`]).
+    pub fn split_shown(&self) -> Option<crate::split::Layout> {
+        crate::split::shown(&self.browser())
+    }
+
+    /// Change the splits, then show the stage as they now are. `Err` is
+    /// what to say instead (nothing to split with, three is full).
+    pub fn split_edit(
+        &self,
+        f: impl FnOnce(&mut Browser) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let r = f(&mut self.0.browser.borrow_mut());
+        self.flush();
+        self.show_active();
+        self.save_soon();
+        r
     }
 
     // MARK: saving
@@ -1614,7 +1662,7 @@ pub async fn sweep<P: Platform>(weak: &WeakShell<P>, after: Option<f64>) -> Vec<
         tracing::debug!(count = chosen.len(), "tabs going to sleep");
     }
     for id in &chosen {
-        put_to_sleep(weak, id.clone()).await;
+        let _ = put_to_sleep(weak, id.clone()).await;
     }
     chosen
 }
@@ -1653,31 +1701,40 @@ impl<P: Platform> Shell<P> {
 
 /// Ask tab `id`'s page whether it holds anything typed, then let it go —
 /// looking again after each step, since each takes a moment and the tab
-/// may have been picked meanwhile (Mac `Browser.sleep`).
-pub async fn put_to_sleep<P: Platform>(weak: &WeakShell<P>, id: TabId) {
+/// may have been picked meanwhile (Mac `Browser.sleep`). `Err`: why it
+/// stays awake, in the Mac's words.
+pub async fn put_to_sleep<P: Platform>(weak: &WeakShell<P>, id: TabId) -> Result<(), &'static str> {
     let page = {
-        let Some(s) = weak.upgrade() else { return };
-        if s.keeps_awake(&id).is_some() {
-            return;
+        let Some(s) = weak.upgrade() else {
+            return Err(GONE);
+        };
+        if let Some(k) = s.keeps_awake(&id) {
+            return Err(k.reason());
         }
-        let Some(page) = s.page(&id) else { return };
+        let Some(page) = s.page(&id) else {
+            return Err(crate::sleep::Keep::NoPage.reason());
+        };
         page
     };
     let typed = crate::forms::watch::call(&page, &copper_pagejs::forms::unsaved())
         .await
         .unwrap_or(false);
     drop(page);
-    let Some(s) = weak.upgrade() else { return };
+    let Some(s) = weak.upgrade() else {
+        return Err(GONE);
+    };
     if typed {
         tracing::debug!(tab = %id.short(), "awake: holding something typed");
-        return;
+        return Err("holding something typed");
     }
     if let Some(k) = s.keeps_awake(&id) {
         tracing::debug!(tab = %id.short(), "awake: {}", k.reason());
-        return;
+        return Err(k.reason());
     }
     // Its picture, for the cover it wakes under (if anyone draws covers).
-    let Some(page) = s.page(&id) else { return };
+    let Some(page) = s.page(&id) else {
+        return Err(crate::sleep::Keep::NoPage.reason());
+    };
     let drawn = s.draws_covers();
     drop(s);
     let cover = match drawn {
@@ -1685,10 +1742,12 @@ pub async fn put_to_sleep<P: Platform>(weak: &WeakShell<P>, id: TabId) {
         false => None,
     };
     drop(page);
-    let Some(s) = weak.upgrade() else { return };
+    let Some(s) = weak.upgrade() else {
+        return Err(GONE);
+    };
     if let Some(k) = s.keeps_awake(&id) {
         tracing::debug!(tab = %id.short(), "awake: {}", k.reason());
-        return;
+        return Err(k.reason());
     }
     if let Some(cover) = cover {
         s.keep_picture(&id, cover);
@@ -1698,7 +1757,11 @@ pub async fn put_to_sleep<P: Platform>(weak: &WeakShell<P>, id: TabId) {
         s.pins_state().dozed.borrow_mut().insert(id.clone());
     }
     s.with_browser(|b| b.set_sleeping(&id, true));
+    Ok(())
 }
+
+/// Why a tab couldn't be put to sleep: the window went away.
+const GONE: &str = "the window closed";
 
 #[cfg(test)]
 mod tests {

@@ -45,6 +45,7 @@ mod tests {
             saved: false,
             seen: UnixTime(now.0 - hours_ago * 3600.0),
             split: None,
+            pane: None,
             sleeping: true,
             private: false,
             extra: Default::default(),

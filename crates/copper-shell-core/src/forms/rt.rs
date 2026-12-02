@@ -28,6 +28,15 @@ pub async fn run<T: Send + 'static>(f: impl Future<Output = T> + Send + 'static)
     rx.await.ok()
 }
 
+/// [`run`] for a tab in `profile` (`None`: Shared): the keyring calls in
+/// `f` use that profile's drawer, then Shared's ([`super::vault::in_profile`]).
+pub async fn run_in<T: Send + 'static>(
+    profile: Option<String>,
+    f: impl Future<Output = T> + Send + 'static,
+) -> Option<T> {
+    run(super::vault::in_profile(profile, f)).await
+}
+
 /// Run blocking work (file reads, SQLite) off the main loop.
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();

@@ -334,8 +334,10 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
 
     fn visits(&self) -> Vec<LocalVisit> {
         on_main::<P, _, _>(|s| {
+            // Copper Cloud is sent Shared's places only; a profile's stay
+            // on this computer (Mac copper-browser/Copper#225).
             s.history()
-                .visits()
+                .shared_visits()
                 .map(|v| LocalVisit {
                     url: v.url.clone(),
                     key: v.key.clone(),

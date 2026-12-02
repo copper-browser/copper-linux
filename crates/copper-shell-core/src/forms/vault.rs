@@ -18,9 +18,54 @@ use copper_creds::onepassword::{Mode, OnePassword, OpConfig, OpState, Remembered
 use copper_creds::store::{SecretStore, StoreError};
 use copper_creds::{Login, bitwarden::Bitwarden};
 use copper_import::ImportedLogin;
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::Mutex;
+
+tokio::task_local! {
+    /// The profile of the tab a fill, a save or an agent's call is for
+    /// (Mac `Profiles.bound`).
+    static BOUND: Option<String>;
+}
+
+/// Run `f` for a tab in `profile` (`None`: Shared): the keyring it reads
+/// and writes is that profile's drawer, then Shared's (Mac
+/// copper-browser/Copper#225). Unbound, the page in front's profile is
+/// used ([`Vault::set_front_profile`]).
+pub async fn in_profile<F: Future>(profile: Option<String>, f: F) -> F::Output {
+    BOUND.scope(profile, f).await
+}
+
+/// The drawers a window of `profile` sees, its own first (`Credentials.drawers`).
+pub fn drawers(profile: Option<&str>) -> Vec<Option<String>> {
+    match profile {
+        Some(p) => vec![Some(p.to_string()), None],
+        None => vec![None],
+    }
+}
+
+/// The keyring tag a drawer's items carry: Shared's is the store's own
+/// (`Copper`), a profile's adds its name (`Copper · Work`), as the Mac's
+/// keychain label does.
+pub fn drawer_tag(base: &str, drawer: Option<&str>) -> String {
+    match drawer {
+        Some(p) => format!("{base} · {p}"),
+        None => base.to_string(),
+    }
+}
+
+/// The drawers' logins as one list: the first drawer's copy of an account
+/// wins, and the rest keep their order.
+pub fn merged(lists: Vec<Vec<Login>>) -> Vec<Login> {
+    let mut seen = std::collections::HashSet::new();
+    lists
+        .into_iter()
+        .flatten()
+        .filter(|l| seen.insert((l.host.clone(), l.user.clone())))
+        .collect()
+}
 
 /// Whether the Secret Service answered.
 ///
@@ -147,6 +192,10 @@ pub struct Vault {
     /// BotPass (`botpass.json` in the data folder; re-read when it changes).
     pub bp: BotPass,
     store: Mutex<Option<Arc<SecretStore>>>,
+    /// Each profile's own drawer of the keyring, opened on first use.
+    profiles: Mutex<HashMap<String, Arc<SecretStore>>>,
+    /// The profile of the page in front (`None`: Shared).
+    front: StdMutex<Option<String>>,
     snap: StdMutex<Snapshot>,
     look: Look,
 }
@@ -169,9 +218,83 @@ impl Vault {
             op: Mutex::new(op),
             bp: BotPass::new(data_dir),
             store: Mutex::new(None),
+            profiles: Mutex::new(HashMap::new()),
+            front: StdMutex::new(None),
             snap: StdMutex::new(Snapshot::default()),
             look,
         })
+    }
+
+    /// The page in front is in `profile` now: what isn't bound to a tab
+    /// ([`in_profile`]) — Settings, an import — is its.
+    pub fn set_front_profile(&self, profile: Option<String>) {
+        if let Ok(mut f) = self.front.lock() {
+            *f = profile;
+        }
+    }
+
+    /// The profile in play: the bound tab's, else the front's.
+    pub fn profile(&self) -> Option<String> {
+        BOUND
+            .try_with(Clone::clone)
+            .unwrap_or_else(|_| self.front.lock().ok().and_then(|f| f.clone()))
+    }
+
+    /// The keyring's drawers the profile in play sees, its own first, each
+    /// opened as `want` allows (one that can't be is left out).
+    async fn drawer_stores(&self, want: Want) -> Result<Vec<Arc<SecretStore>>, StoreError> {
+        let shared = self.store_for(want).await?;
+        let Some(profile) = self.profile() else {
+            return Ok(vec![shared]);
+        };
+        let mut open = self.profiles.lock().await;
+        if let Some(s) = open.get(&profile) {
+            return Ok(vec![s.clone(), shared]);
+        }
+        match SecretStore::open_tagged(&drawer_tag(shared.tag(), Some(&profile))).await {
+            Ok(s) => {
+                let s = Arc::new(s);
+                open.insert(profile, s.clone());
+                Ok(vec![s, shared])
+            }
+            // A save never falls through to Shared: the profile's
+            // passwords stay its own.
+            Err(e) if want == Want::Write => Err(e),
+            Err(e) => {
+                tracing::debug!(error = %e, "a profile's passwords are not there yet");
+                Ok(vec![shared])
+            }
+        }
+    }
+
+    /// The drawer that keeps `host`/`user`, its own first; else the
+    /// profile's own (where a new one goes).
+    async fn drawer_with(
+        &self,
+        want: Want,
+        host: &str,
+        user: &str,
+    ) -> Result<Arc<SecretStore>, StoreError> {
+        let stores = self.drawer_stores(want).await?;
+        for s in &stores {
+            if let Ok(Some(_)) = s.secret(host, user).await {
+                return Ok(s.clone());
+            }
+        }
+        Ok(stores[0].clone())
+    }
+
+    /// Every drawer's logins `list` gives, merged, its own first.
+    async fn drawer_logins<F, Fut>(&self, want: Want, list: F) -> Result<Vec<Login>, StoreError>
+    where
+        F: Fn(Arc<SecretStore>) -> Fut,
+        Fut: Future<Output = Result<Vec<Login>, StoreError>>,
+    {
+        let mut lists = Vec::new();
+        for s in self.drawer_stores(want).await? {
+            lists.push(list(s).await?);
+        }
+        Ok(merged(lists))
     }
 
     /// Look at the secret store without opening it ([`Look`]): no prompt.
@@ -360,14 +483,11 @@ impl Vault {
             }
         };
         let others = async {
-            let keyring = match self.store_for(Want::Read).await {
-                Ok(s) => s
-                    .logins_matching(host)
-                    .await
-                    .map(|v| v.iter().map(Login::credential).collect())
-                    .unwrap_or_default(),
-                Err(_) => Vec::new(),
-            };
+            let keyring = self
+                .drawer_logins(Want::Read, |s| async move { s.logins_matching(host).await })
+                .await
+                .map(|v| v.iter().map(Login::credential).collect())
+                .unwrap_or_default();
             let bw = self.bw.lock().await.credentials_for(host);
             let op = self.op.lock().await.credentials_for(host);
             (keyring, bw, op)
@@ -388,14 +508,11 @@ impl Vault {
 
     /// Every account in every source (agent access lists in Settings).
     pub async fn all_credentials(&self) -> Vec<Credential> {
-        let keyring = match self.store_for(Want::View).await {
-            Ok(s) => s
-                .all()
-                .await
-                .map(|v| v.iter().map(Login::credential).collect())
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
+        let keyring = self
+            .drawer_logins(Want::View, |s| async move { s.all().await })
+            .await
+            .map(|v| v.iter().map(Login::credential).collect())
+            .unwrap_or_default();
         let bw = self.bw.lock().await.credentials();
         let op = self.op.lock().await.credentials();
         // BotPass lists per origin only (its grants are per site), and
@@ -403,13 +520,12 @@ impl Vault {
         credential::combine(keyring, bw, op)
     }
 
-    /// The Secret Service's own list (Settings).
+    /// The Secret Service's own list (Settings): the profile in play's
+    /// drawer and Shared's.
     pub async fn logins(&self) -> Result<Vec<Login>, String> {
-        let s = self
-            .store_for(Want::View)
+        self.drawer_logins(Want::View, |s| async move { s.all().await })
             .await
-            .map_err(|e| e.to_string())?;
-        s.all().await.map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())
     }
 
     /// One account's password.
@@ -432,14 +548,16 @@ impl Vault {
                 r
             }
             CredentialId::Keychain { host, user } => {
-                let s = self
-                    .store_for(Want::Read)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                s.secret(host, user)
+                for s in self
+                    .drawer_stores(Want::Read)
                     .await
                     .map_err(|e| e.to_string())?
-                    .ok_or_else(|| "That password is no longer in the keyring".to_string())
+                {
+                    if let Some(secret) = s.secret(host, user).await.map_err(|e| e.to_string())? {
+                        return Ok(secret);
+                    }
+                }
+                Err("That password is no longer in the keyring".to_string())
             }
             CredentialId::Bitwarden(i) => self
                 .bw
@@ -493,7 +611,7 @@ impl Vault {
     /// It was just used: lists put it first.
     pub async fn touch(&self, c: &Credential) {
         if let CredentialId::Keychain { host, user } = &c.id
-            && let Ok(s) = self.store_for(Want::Read).await
+            && let Ok(s) = self.drawer_with(Want::Read, host, user).await
         {
             let _ = s.touch(host, user, now()).await;
         }
@@ -598,14 +716,11 @@ impl Vault {
     /// The users already kept for `host` where a save would go.
     pub async fn known_users(&self, target: Source, host: &str) -> Vec<String> {
         match target {
-            Source::Keychain => match self.store_for(Want::Read).await {
-                Ok(s) => s
-                    .logins_for(host)
-                    .await
-                    .map(|v| v.into_iter().map(|l| l.user).collect())
-                    .unwrap_or_default(),
-                Err(_) => Vec::new(),
-            },
+            Source::Keychain => self
+                .drawer_logins(Want::Read, |s| async move { s.logins_for(host).await })
+                .await
+                .map(|v| v.into_iter().map(|l| l.user).collect())
+                .unwrap_or_default(),
             Source::Bitwarden => self
                 .bw
                 .lock()
@@ -633,8 +748,12 @@ impl Vault {
     pub async fn kept(&self, target: Source, host: &str, user: &str) -> Result<Option<String>, ()> {
         match target {
             Source::Keychain => {
-                let s = self.store_for(Want::Read).await.map_err(|_| ())?;
-                s.secret(host, user).await.map_err(|_| ())
+                for s in self.drawer_stores(Want::Read).await.map_err(|_| ())? {
+                    if let Some(kept) = s.secret(host, user).await.map_err(|_| ())? {
+                        return Ok(Some(kept));
+                    }
+                }
+                Ok(None)
             }
             Source::Bitwarden => {
                 let id = self
@@ -695,7 +814,11 @@ impl Vault {
     ) -> Result<(), String> {
         match target {
             Source::Keychain => {
-                let s = self.store().await.map_err(|e| e.to_string())?;
+                // Into the drawer that has it, else the profile's own.
+                let s = self
+                    .drawer_with(Want::Write, host, user)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 s.save_from(host, user, password, Some(now()), origin)
                     .await
                     .map_err(|e| e.to_string())
@@ -739,7 +862,11 @@ impl Vault {
 
     /// Imported passwords, kept as they were last used.
     pub async fn save_imported(&self, logins: Vec<ImportedLogin>) -> Result<usize, String> {
-        let s = self.store().await.map_err(|e| e.to_string())?;
+        let s = self
+            .drawer_stores(Want::Write)
+            .await
+            .map_err(|e| e.to_string())?
+            .remove(0);
         let mut n = 0;
         for l in logins {
             let saved = s.save_from(&l.host, &l.user, &l.password, l.used, l.origin.as_deref());
@@ -751,7 +878,60 @@ impl Vault {
     }
 
     pub async fn forget(&self, host: &str, user: &str) -> Result<(), String> {
-        let s = self.store().await.map_err(|e| e.to_string())?;
+        let s = self
+            .drawer_with(Want::Write, host, user)
+            .await
+            .map_err(|e| e.to_string())?;
         s.forget(host, user).await.map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn login(host: &str, user: &str, used: f64) -> Login {
+        Login {
+            host: host.into(),
+            user: user.into(),
+            used: Some(used),
+            origin: None,
+        }
+    }
+
+    /// Mac `ProfilesTests.drawers`: a profile reads its own drawer then
+    /// Shared's; Shared only its own; its copy of an account wins.
+    #[test]
+    fn a_profile_sees_its_drawer_then_shared() {
+        assert_eq!(drawers(None), vec![None]);
+        assert_eq!(drawers(Some("Work")), vec![Some("Work".to_string()), None]);
+        assert_eq!(drawer_tag("Copper", None), "Copper");
+        assert_eq!(drawer_tag("Copper", Some("Work")), "Copper · Work");
+        assert_eq!(
+            drawer_tag("Copper (test)", Some("Work")),
+            "Copper (test) · Work"
+        );
+        let own = vec![login("a.test", "me", 2.0)];
+        let shared = vec![login("a.test", "me", 1.0), login("b.test", "you", 3.0)];
+        let both = merged(vec![own, shared]);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].used, Some(2.0), "the profile's own copy");
+        assert_eq!(both[1].host, "b.test");
+    }
+
+    #[test]
+    fn the_bound_profile_wins_over_the_front() {
+        let dir = std::env::temp_dir().join(format!("copper-vault-{}", std::process::id()));
+        let v = Vault::new(&dir, false, false, always_there);
+        assert_eq!(v.profile(), None);
+        v.set_front_profile(Some("Home".into()));
+        assert_eq!(v.profile().as_deref(), Some("Home"));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let bound = rt.block_on(in_profile(Some("Work".into()), async { v.profile() }));
+        assert_eq!(bound.as_deref(), Some("Work"));
+        let shared = rt.block_on(in_profile(None, async { v.profile() }));
+        assert_eq!(shared, None, "a tab in Shared is bound to Shared");
     }
 }
