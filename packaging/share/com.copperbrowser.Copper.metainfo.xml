@@ -51,6 +51,18 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.0" date="2026-12-02">
+      <description>
+        <p>Caught up with the Mac.</p>
+        <ul>
+          <li>Search engines, custom %s, inline sums, .new shortcuts, !bangs, and clean links.</li>
+          <li>Real EasyList/EasyPrivacy/cookie/regional block lists and your own filters; Move in from Firefox, Zen, Opera, Helium and Comet.</li>
+          <li>browser_read reads up to 12 pages or searches in one call; agents fill in missing rows and work inside frames where supported.</li>
+          <li>Each profile keeps its own history and passwords; shared crates for split view, shortcuts, Task Manager, Little Copper, Peek, Air Traffic Control, live and shared folders, and Chrome extensions.</li>
+          <li>Big pins doze only under memory pressure, and Copper Cloud folds unfiled duplicate Saved tabs.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-11-24">
       <description>
         <p>Caught up with the Mac.</p>
