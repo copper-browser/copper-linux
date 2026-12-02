@@ -641,7 +641,12 @@ impl<P: Platform> Shell<P> {
                         .tab(id)
                         .map(|t| t.title.clone())
                         .unwrap_or_default();
-                    if self.history_mut().record(&url, &title) {
+                    // Into the tab's profile's history, not the front's.
+                    let profile = self.browser().profile_of(id);
+                    if self
+                        .history_mut()
+                        .record_in(&url, &title, profile.as_deref())
+                    {
                         self.history_changed();
                     }
                 }

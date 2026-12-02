@@ -81,6 +81,29 @@ release dates.
   parameter keeps its order and spelling. copper-core `clean_links` also
   makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
   `tab::selection` reads the selected text (copper-browser/Copper#215).
+- **Sidebar on the right, an interface size and a page frame** (shared
+  settings `sidebar.right`, synced; `interface.size` small / standard /
+  large at 0.875 / 1 / 1.15; `page.frame` none / thin / standard at 0, 3,
+  7 points), and the column's width kept between 176 and 440
+  (copper-browser/Copper#228).
+- **Your own keys for every command** (`shortcuts`: command id → key, or
+  none): the shared table checks a key needs Ctrl or Alt, isn't the
+  system's or a fixed one, and asks before taking another command's;
+  Reset puts one back, Reset All every one (copper-browser/Copper#224).
+- **Split view holds three panes, side by side or stacked**, each its share
+  of the room, kept on the tabs (`split` and `pane` in the session, as the
+  Mac writes them) and restored in the same order, orientation and sizes;
+  drop zones at the page's edges; Alt-click a link for a new pane; flip,
+  stack, even out or separate the panes (copper-browser/Copper#214).
+- **Each profile keeps its own history and passwords.** A place visited in
+  a profile's tab is listed only in that profile's windows (Shared's are
+  everyone's; `profiles` in `history.json`, as the Mac's); Copper Cloud is
+  sent Shared's places only; a password saved in a profile's tab goes in
+  its own drawer of the keyring (`Copper · <profile>`) and is filled only
+  there and in Shared's (copper-browser/Copper#225).
+- **Task Manager**: every loaded tab's process, memory and CPU since the
+  last look, heaviest first, with Sleep (by the idle sweep's rules, saying
+  why a tab stays awake) and End Process (copper-browser/Copper#227).
 - **Real block lists.** The ad blocker now carries the Mac's lists:
   EasyList and uBlock filters (Ads), EasyPrivacy and uBlock privacy
   (Trackers), EasyList Cookie, uBlock and AdGuard cookie notices (Cookie

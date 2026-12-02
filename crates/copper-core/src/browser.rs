@@ -91,8 +91,10 @@ pub struct Tab {
     pub saved: bool,
     /// Last looked at.
     pub seen: UnixTime,
-    /// Split-view token shared by both halves.
+    /// Split-view token shared by every pane of a kept split.
     pub split: Option<String>,
+    /// Its place in that split (copper-shell-core `split`).
+    pub pane: Option<crate::session::SplitSlot>,
     /// No live page.
     pub sleeping: bool,
     /// Never persisted; ephemeral profile.
@@ -114,6 +116,7 @@ impl Tab {
             saved: false,
             seen: UnixTime::now(),
             split: None,
+            pane: None,
             sleeping: false,
             private: false,
             extra: Map::new(),
@@ -1407,6 +1410,7 @@ fn tab_from_entry(e: &SessionEntry, space: &str) -> Tab {
         // No date in the file: its clock starts now (Mac `Sections.restore`).
         seen: e.seen.unwrap_or_else(UnixTime::now),
         split: e.split.clone(),
+        pane: e.pane.clone(),
         sleeping: true,
         private: false,
         extra: e.extra.clone(),
@@ -1424,6 +1428,7 @@ fn entry_from_tab(t: &Tab, space: Option<String>) -> SessionEntry {
         saved: if t.pin.is_none() { Some(t.saved) } else { None },
         seen: Some(t.seen),
         split: t.split.clone(),
+        pane: t.pane.clone(),
         extra: t.extra.clone(),
     }
 }

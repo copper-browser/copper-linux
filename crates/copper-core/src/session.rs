@@ -41,9 +41,24 @@ pub struct SessionEntry {
     /// Split view token: both halves of a kept split carry the same UUID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<String>,
+    /// Its place in that split (order, stacked, share); older files have
+    /// none (Mac `Session.Entry.pane`, copper-browser/Copper#214).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<SplitSlot>,
     /// Keys this build does not know, kept verbatim.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Where a tab sits in its kept split (Mac `SplitSlot`): its place in the
+/// panes' order, whether the split is stacked, and its share of the span.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SplitSlot {
+    pub at: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
 }
 
 /// The whole file (`Session.Shape`).

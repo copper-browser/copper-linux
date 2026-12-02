@@ -94,6 +94,8 @@ pub fn load(store: &Store) -> Loaded {
 /// tab, which wakes when it is shown.
 pub fn browser_from(session: &SessionShape) -> Browser {
     let mut b = Browser::from_session(session);
+    // Splits as the Mac restores them: three panes at most, made whole.
+    crate::split::tidy(&mut b);
     // Nothing the window draws should treat the restore as a change.
     b.take_events();
     b
