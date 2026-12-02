@@ -269,7 +269,7 @@ fn tabs(shell: &Shell) -> adw::PreferencesPage {
     leave.add(&switch(
         shell,
         "Let big pins sleep",
-        "A pinned page over 300 MB that you haven’t looked at for two hours sleeps, and loads again when you go back to it. Turn it off and pins never sleep.",
+        "When your computer runs short of memory, a pinned page over 300 MB that you haven’t looked at for two hours sleeps, and loads again when you go back to it. Turn it off and pins never sleep.",
         shell.settings().big_pins_sleep(),
         |s, on| s.update_settings(|st| st.set(keys::PINS_SLEEP, on)),
     ));

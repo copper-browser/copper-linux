@@ -515,6 +515,8 @@ impl<P: Platform> Shell<P> {
                 }
             }
             PageEvent::Load(state) => self.on_load(id, slot, state, active),
+            // A read tab opens no window (Mac `Read.refusal`).
+            PageEvent::NewWindow(_) if crate::agents::reading(id) => {}
             PageEvent::NewWindow(req) => {
                 let Some(url) = req.url.filter(|u| !u.is_empty() && u != "about:blank") else {
                     return;
@@ -584,7 +586,10 @@ impl<P: Platform> Shell<P> {
                     copper_engine::DownloadState::Finished { .. }
                         | copper_engine::DownloadState::Failed { .. }
                 );
-                if going {
+                if going && crate::agents::reading(id) {
+                    // A read saves nothing (Mac `Read.refusal`).
+                    self.downloads().cancel_engine(d.id);
+                } else if going {
                     if slot.downloads.borrow_mut().insert(d.id) {
                         let tabs = std::iter::once(id.clone()).chain(self.opener_of(id));
                         self.downloads().attribute(d.id, tabs.collect());

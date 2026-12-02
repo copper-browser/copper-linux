@@ -7,6 +7,26 @@ release dates.
 
 ### Added
 
+- **browser_read: many pages, or a web search, in one agent call.** 1–12
+  addresses open at once in background tabs of their own, each read once it
+  has really loaded (its own document, complete, titled, quiet a moment); the
+  answer is each page's status, final address, title, and its text with its
+  main part's links, or the values asked for (`want`). `search` runs 1–4
+  queries on DuckDuckGo's no-script results and reads their top results; a
+  blocked or empty results page runs again on Bing. Read tabs open no
+  windows, cancel downloads and are not on the reopen list. The MCP
+  instructions and the agent's own prompt now carry the research guide, and
+  jev_run says it is for acting on a page, never for reading (it takes
+  `seconds`); Jev's labels no longer name a select by its options
+  (copper-browser/Copper#231).
+- **The agent fills in missing rows.** When a question asks for rows of JSON
+  and the answer leaves some without a value or a page it read, the agent in
+  the window asks again for just those, ten rows to a helper, three helpers
+  at once, and merges what they find. Settings › Agents › Fill in missing
+  rows (`coverage` in `chat.json`, on by default) (copper-browser/Copper#231).
+- **`copper shot --size WxH --scheme light|dark`** lays the page out at that
+  viewport, or in that colour scheme, for one picture, then puts it back (on
+  Windows; the Linux engine says it can't yet) (copper-browser/Copper#203).
 - **Air Traffic Control's rules, shared.** copper-core `air_traffic` reads and
   writes `air-traffic.json` in the Mac's format (rules from an app or any,
   for any site, a host and its subdomains, a path under it or a `*`
@@ -64,6 +84,15 @@ release dates.
 
 ### Fixed
 
+- **History search finds words in any order**, and then letters in order
+  ("ghpr"), as the command bar does (copper-browser/Copper#204).
+- **Big pins doze only when memory is short.** A pinned page over 300 MB left
+  two hours sleeps only within ten minutes of the system saying memory is
+  short, never on the clock alone, and one left long loads at launch (one
+  asleep at quit stays asleep) (copper-browser/Copper#238).
+- **Copper Cloud folds unfiled copies of a Saved tab.** An unfiled Saved tab
+  at the same address as one kept in that space goes on apply, merge and
+  send, and folding them is no loss for the brake (copper-browser/Copper#237).
 - **Update checks compare every part of a version**, so four-part versions
   like `1.0.20261125.130` order correctly (copper-browser/Copper#223).
 

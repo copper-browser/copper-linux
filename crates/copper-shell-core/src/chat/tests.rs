@@ -862,3 +862,64 @@ fn the_model_never_sees_a_secret_copper_filled() {
     );
     assert!(sent.contains(copper_mcp::secrets::PLACEHOLDER));
 }
+
+#[test]
+fn missing_rows_are_asked_again_and_merged() {
+    let question = "Find these 2 things: Alpha; Beta.\n```json\n{\"rows\": [{\"name\": \"X\", \"value\": \"1\"}]}\n```\n(2 entries)";
+    let draft = "Here.\n```json\n{\"rows\": [{\"name\": \"Alpha\", \"value\": \"1\"}, {\"name\": \"Beta\", \"value\": \"not shown\"}]}\n```";
+    let found = "```json\n{\"rows\": [{\"name\": \"Beta\", \"value\": \"2\"}]}\n```";
+    run(|net| async move {
+        let router = Router::start(vec![says(draft), says(found), says("ok")]);
+        let chat = Chat::new(host(&router, &net));
+        assert_eq!(chat.state()["coverage"], true);
+        chat.send(question).unwrap();
+        until(&chat, "the merged answer", |c| !c.busy()).await;
+        let seen = router.seen();
+        assert_eq!(seen.len(), 2, "one helper for the one missing row");
+        let helper = &seen[1].body["messages"];
+        assert_eq!(
+            helper.as_array().unwrap().len(),
+            2,
+            "a fresh conversation: {helper:#}"
+        );
+        let prompt = helper[1]["content"][0]["text"].as_str().unwrap();
+        assert!(prompt.starts_with(question), "{prompt}");
+        assert!(prompt.contains("ONLY these 1 entries: Beta."), "{prompt}");
+
+        let state = chat.state();
+        assert_eq!(
+            roles(&state),
+            ["user", "activity", "activity", "activity", "assistant"],
+            "{state:#}"
+        );
+        assert_eq!(state["items"][2]["text"], coverage::note(1));
+        let merged = "Here.\n```json\n{\"rows\": [{\"name\": \"Alpha\", \"value\": \"1\"}, {\"name\": \"Beta\", \"value\": \"2\"}]}\n```";
+        assert_eq!(state["items"][4]["text"], merged);
+
+        // The model reads the merged answer next, not the draft.
+        chat.send("next").unwrap();
+        until(&chat, "the next answer", |c| !c.busy()).await;
+        let next = &router.seen()[2].body["messages"];
+        assert_eq!(next[2]["role"], "assistant");
+        assert_eq!(next[2]["content"], merged, "{next:#}");
+    });
+}
+
+#[test]
+fn no_coverage_loop_when_it_is_off() {
+    let question = "Find these 2 things: Alpha; Beta.\n```json\n{\"rows\": [{\"name\": \"X\", \"value\": \"1\"}]}\n```\n(2 entries)";
+    let draft = "```json\n{\"rows\": [{\"name\": \"Alpha\", \"value\": \"1\"}]}\n```";
+    run(|net| async move {
+        let router = Router::start(vec![says(draft), says("never")]);
+        let mock = host(&router, &net);
+        mock.config.borrow_mut().coverage = Some(false);
+        let chat = Chat::new(mock);
+        assert_eq!(chat.state()["coverage"], false);
+        chat.send(question).unwrap();
+        until(&chat, "the answer", |c| !c.busy()).await;
+        assert_eq!(router.seen().len(), 1);
+        let state = chat.state();
+        assert_eq!(roles(&state), ["user", "assistant"]);
+        assert_eq!(state["items"][1]["text"], draft);
+    });
+}

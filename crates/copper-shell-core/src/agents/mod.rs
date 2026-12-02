@@ -48,6 +48,14 @@ thread_local! {
     /// Tabs an agent opened for itself (`browser_tabs new`, `jev_run
     /// newTab`; Mac `AgentTabs.opened`).
     static OPENED: RefCell<std::collections::HashSet<TabId>> = RefCell::default();
+    /// `browser_read`'s tabs (Mac `Tab.readOnly`): no downloads, no windows,
+    /// not on the reopen list.
+    static READING: RefCell<std::collections::HashSet<TabId>> = RefCell::default();
+}
+
+/// Whether `tab` is one of `browser_read`'s: it only reads.
+pub fn reading(tab: &TabId) -> bool {
+    READING.with_borrow(|r| r.contains(tab))
 }
 
 /// Whether an agent opened `tab` for itself: once the agent is done with it

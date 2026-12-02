@@ -768,6 +768,8 @@ async fn sleep(run: &Run) {
         "a heavy page's web process is found and weighed",
     );
 
+    // Big pins doze only while memory is short (Copper#238): say it is.
+    s.note_memory_short();
     // The sweep, three seconds standing in for the half hour.
     glib::timeout_future(Duration::from_secs(3)).await;
     let chosen = copper_shell_core::shell::sweep(&s.downgrade(), Some(2.0)).await;

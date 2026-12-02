@@ -35,6 +35,7 @@ pub mod host;
 pub mod input;
 pub mod intelligence;
 pub mod page_tools;
+pub mod read;
 pub mod screenshot;
 pub mod secrets;
 pub mod server;
@@ -168,6 +169,8 @@ pub(crate) struct State {
     pub guided: HashSet<String>,
     /// Questions and file choosers on agents' tabs (`dialogs`).
     pub dialogs: dialogs::Book,
+    /// `browser_read`'s tabs, shared by parallel calls.
+    pub read: read::Pool,
 }
 
 /// The MCP server and its tools, bound to one [`Host`]. Lives on the host's

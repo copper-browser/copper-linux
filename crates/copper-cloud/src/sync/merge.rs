@@ -170,6 +170,38 @@ pub fn one_pin_per_site(tabs: Vec<KeptTab>) -> Vec<KeptTab> {
         .collect()
 }
 
+/// A Saved tab's address in its space, for [`one_saved_per_address`].
+pub(crate) fn address(t: &KeptTab) -> String {
+    format!("{}|{}", uuid_key(&t.space), t.url)
+}
+
+/// One Saved tab per address in a space, unless it is filed: an unfiled copy
+/// of a tab kept in a folder goes, and of several unfiled copies the lowest
+/// key stays (the same choice on every device). Filed tabs and pins all
+/// stay. Heals the copies a Mac's loop left (Mac `CloudMerge.oneSavedPerAddress`,
+/// Copper#237: every Saved tab of a space ~90 times over, unfiled).
+pub fn one_saved_per_address(tabs: Vec<KeptTab>) -> Vec<KeptTab> {
+    let mut filed: HashSet<String> = HashSet::new();
+    let mut loose: HashMap<String, String> = HashMap::new();
+    for t in tabs.iter().filter(|t| !t.pinned) {
+        if t.group.is_some() {
+            filed.insert(address(t));
+        } else {
+            let lowest = loose.entry(address(t)).or_insert_with(|| t.key.clone());
+            if t.key < *lowest {
+                *lowest = t.key.clone();
+            }
+        }
+    }
+    tabs.into_iter()
+        .filter(|t| {
+            t.pinned
+                || t.group.is_some()
+                || (!filed.contains(&address(t)) && loose.get(&address(t)) == Some(&t.key))
+        })
+        .collect()
+}
+
 /// Spaces and their kept tabs.
 pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -> SpacesDoc {
     // The first sync of a second device: both have a "Home" (each made its own
@@ -199,7 +231,7 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
     .collect();
     // A server document without folders is an older build's: it knows
     // nothing of filing, so its blank `group`s are not unfilings.
-    let tabs = one_pin_per_site(refiled(tabs, local, server));
+    let tabs = one_saved_per_address(one_pin_per_site(refiled(tabs, local, server)));
     SpacesDoc {
         v: 1,
         spaces,
@@ -751,8 +783,9 @@ mod tests {
                 .cloned()
                 .collect();
             // And one pin per site: this fixture is a real document from
-            // when older Macs sent pins round twice.
-            assert_eq!(merged.tabs, one_pin_per_site(unique));
+            // when older Macs sent pins round twice; and one unfiled Saved
+            // tab per address (Copper#237).
+            assert_eq!(merged.tabs, one_saved_per_address(one_pin_per_site(unique)));
             let mut sites = HashSet::new();
             assert!(
                 merged

@@ -91,6 +91,7 @@ pub fn opens_behind(name: &str, args: &Map<String, Value>) -> bool {
     match name {
         "browser_tabs" => args.get("action").and_then(Value::as_str) == Some("new"),
         "jev_run" => args.get("newTab").and_then(Value::as_bool) == Some(true),
+        crate::read::NAME => true,
         _ => false,
     }
 }
