@@ -5,6 +5,10 @@ release dates.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-02
+
+Caught up with the Mac (through `21ae4fc1`): search engines, bangs and clean links; Recently Cleaned, drop-onto-tab folders, live & shared folders; Little Copper, Peek, Air Traffic Control, mini player, Float the Video; browser_read & coverage loop; real block lists, Firefox/Zen/Opera/Helium/Comet move-in, daily ping; layout/shortcuts/split view/profile isolation/Task Manager; and Chrome extensions + agent frames/isolated world.
+
 ### Added
 
 - **Chrome extensions, shared half (for Copper for Windows).** A Chrome Web
