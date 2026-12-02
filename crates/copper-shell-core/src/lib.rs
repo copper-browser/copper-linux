@@ -43,6 +43,7 @@ pub mod crash;
 pub mod curtain;
 pub mod daily;
 pub mod downloads;
+pub mod extensions;
 pub mod folders;
 pub mod format;
 pub mod forms;
