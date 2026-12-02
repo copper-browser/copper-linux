@@ -115,6 +115,10 @@ pub fn tab_list<P: Platform>(shell: &Shell<P>) -> Vec<TabInfo> {
     let browser = shell.browser();
     let active = browser.active_id();
     let visible: Vec<TabId> = browser.visible().iter().map(|t| t.id.clone()).collect();
+    // The other panes of the split on the stage are on screen too.
+    let panes = crate::split::shown(&browser)
+        .map(|l| l.tabs)
+        .unwrap_or_default();
     let mut out = Vec::new();
     let info = |t: &copper_core::Tab, index: Option<usize>| {
         let slot = shell.slot(&t.id);
@@ -131,7 +135,7 @@ pub fn tab_list<P: Platform>(shell: &Shell<P>) -> Vec<TabInfo> {
             pinned: t.is_pinned(),
             group: t.group.as_ref().and_then(|g| names.get(g).cloned()),
             sleeping: t.sleeping || slot.is_none(),
-            selected: active.as_ref() == Some(&t.id),
+            selected: active.as_ref() == Some(&t.id) || panes.contains(&t.id),
             loading: slot
                 .as_ref()
                 .is_some_and(|s| s.loading.get() || s.page.is_loading()),

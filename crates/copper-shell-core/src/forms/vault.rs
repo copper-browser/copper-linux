@@ -277,7 +277,10 @@ impl Vault {
     ) -> Result<Arc<SecretStore>, StoreError> {
         let stores = self.drawer_stores(want).await?;
         for s in &stores {
-            if let Ok(Some(_)) = s.secret(host, user).await {
+            // Its list, not its secret: nothing is read that isn't needed.
+            if let Ok(list) = s.logins_for(host).await
+                && list.iter().any(|l| l.user == user)
+            {
                 return Ok(s.clone());
             }
         }
