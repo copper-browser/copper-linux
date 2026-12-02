@@ -50,6 +50,7 @@ pub mod main_loop;
 pub mod options;
 pub mod palette;
 pub mod permit;
+pub mod ping;
 pub mod pinlight;
 pub mod pins;
 pub mod private;

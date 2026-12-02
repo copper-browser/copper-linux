@@ -5,6 +5,33 @@ release dates.
 
 ## Unreleased
 
+### Added
+
+- **Real block lists.** The ad blocker now carries the Mac's lists:
+  EasyList and uBlock filters (Ads), EasyPrivacy and uBlock privacy
+  (Trackers), EasyList Cookie, uBlock and AdGuard cookie notices (Cookie
+  banners) and a regional list for each language you read, each compiled
+  once per version and then only looked up. Settings › Privacy › Blocking
+  switches each kind (`shield.ads`, `shield.trackers`, `shield.cookies`,
+  `shield.regional`) and takes your own filters: `||host^`, a host or
+  hosts-file line, `##selector`, `site.com##selector`, or a filter list's
+  address fetched again once a day (`shield.custom.rules`,
+  `shield.custom.url`). Element hiding is held to documents. As on the Mac
+  (copper-browser/Copper#211, #238).
+- **Move in from Firefox, Zen, Opera, Helium and Comet.** Firefox and Zen
+  bring bookmarks and history (`places.sqlite`) and open tabs from the
+  session file (Firefox windows, pins and tab groups; Zen spaces, Essentials
+  and pinned tabs); Opera, Helium and Comet move in like the other Chromium
+  browsers. Arc's Air Traffic Control rules and archived tabs are read
+  (copper-import `arc`); Copper for Linux has no Air Traffic Control yet, so
+  they stay in Arc (copper-browser/Copper#212, #218).
+- **An anonymous daily ping.** At most once a UTC day,
+  `copper.exowatt.com/ping` hears the version, the system and the
+  processor, with first-of-the-week/month flags; nothing else is kept but
+  the day of the last ping (`ping.last`). Settings › Privacy › Usage turns
+  it off (`ping`); never from a test world or a debug build
+  (copper-browser/Copper#222).
+
 ## 0.7.0 — 2026-11-24
 
 Caught up with the Mac: Tidy, a morning page, pin lights, heavy pages and big pins sleep, a dozen new agent tools, safer agent sign-ins and a faster, surer Jev.

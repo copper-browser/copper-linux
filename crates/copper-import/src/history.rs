@@ -1,6 +1,9 @@
 //! Chromium's `History` (`Chromium.places`): the visited, unhidden pages,
 //! newest first, read from a copy.
 //!
+//! A Firefox or Zen profile folder's `places.sqlite` is read the same way
+//! ([`crate::firefox`]).
+//!
 //! The browser keeps `History` open while it runs. On Windows the copy
 //! shares the file every way it can; when the browser still won't let it be
 //! read, [`read_all`] says so in [`Read::in_use`] (and [`rows`] returns
@@ -60,9 +63,14 @@ pub fn read(profile_dirs: &[PathBuf], limit: usize) -> Vec<Place> {
 pub fn read_all(profile_dirs: &[PathBuf], limit: usize) -> Read {
     let mut read = Read::default();
     for profile in profile_dirs {
-        let file = profile.join("History");
+        let chromium = profile.join("History");
+        let (file, read_rows): (PathBuf, fn(&Path, usize) -> _) = if chromium.is_file() {
+            (chromium, rows)
+        } else {
+            (profile.join("places.sqlite"), crate::firefox::places)
+        };
         if file.is_file() {
-            match rows(&file, limit) {
+            match read_rows(&file, limit) {
                 Ok(rows) => read.places.extend(rows),
                 Err(e) => {
                     tracing::warn!("import: {}: {e}", file.display());

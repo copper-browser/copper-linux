@@ -1,5 +1,9 @@
 //! Chromium's `AccountBookmarks` and `Bookmarks` (`FlowBookmarks.bookmarks`).
 //!
+//! A Firefox or Zen profile folder's `places.sqlite` is read too
+//! ([`crate::firefox`]): its toolbar is the bar, the Bookmarks Menu a folder
+//! before "Other".
+//!
 //! Both files have the same tree shape. Per profile the account file comes
 //! first and wins each duplicate; local-only sites and folders follow, then
 //! the next profile. The bar's contents become the top level; "Other" and
@@ -44,8 +48,22 @@ pub fn read(profile_dirs: &[PathBuf]) -> Read {
     let mut bar = Vec::new();
     let mut other = Vec::new();
     let mut mobile = Vec::new();
+    let mut menu = Vec::new();
     let mut failed = Vec::new();
     for profile in profile_dirs {
+        let places = profile.join("places.sqlite");
+        if places.is_file() {
+            match crate::firefox::bookmark_roots(&places) {
+                Some([t, m, o, mo]) => {
+                    merge(t, &mut bar);
+                    merge(m, &mut menu);
+                    merge(o, &mut other);
+                    merge(mo, &mut mobile);
+                }
+                None => failed.push(places),
+            }
+            continue;
+        }
         for name in ["AccountBookmarks", "Bookmarks"] {
             let file = profile.join(name);
             if !file.exists() {
@@ -60,6 +78,9 @@ pub fn read(profile_dirs: &[PathBuf]) -> Read {
                 None => failed.push(file),
             }
         }
+    }
+    if !menu.is_empty() {
+        bar.push(Bookmark::folder("Bookmarks Menu", menu));
     }
     if !other.is_empty() {
         bar.push(Bookmark::folder("Other", other));

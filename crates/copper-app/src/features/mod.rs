@@ -30,6 +30,9 @@ use glib::object::ObjectExt;
 pub fn register(shell: &Shell) {
     ui::install_css();
     shield::register(shell);
+    // The anonymous daily ping (Mac `Ping.start`): never in a test world or
+    // a debug build.
+    copper_shell_core::ping::start(shell, "linux".into());
     curtain::register(shell);
     panels::register(shell);
     settings::register(shell);

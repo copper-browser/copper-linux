@@ -1,7 +1,8 @@
 //! Settings › Privacy (Mac: `Settings.swift` `privacy`,
 //! `Fork/PrivacySettings.swift`): the ad blocker (everywhere, and for the
-//! site in front), the camera and microphone answers sites were given, and
-//! clearing browsing data — history and sign-ins ask
+//! site in front; each kind of list and your own filters, Mac #211), the
+//! camera and microphone answers sites were given, the anonymous daily ping
+//! (Mac #222), and clearing browsing data — history and sign-ins ask
 //! first; the cache is harmless and goes at once. Cookies and caches go
 //! from every jar: the shared one and each space profile's.
 
@@ -62,6 +63,9 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
         let r = line("Off for", &paused.join(", "));
         blocker.add(&r);
     }
+    if shield::enabled(shell) {
+        lists(shell, &blocker);
+    }
     page.add(&blocker);
 
     let permissions = group(Some("Permissions"));
@@ -79,6 +83,16 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     capture.add_suffix(&b);
     permissions.add(&capture);
     page.add(&permissions);
+
+    let usage = group(Some("Usage"));
+    usage.add(&switch(
+        shell,
+        "Send an anonymous daily ping",
+        "Once a day: Copper version, system, processor. No ID, no addresses",
+        shell.settings().pings(),
+        |s, on| s.update_settings(|st| st.set_pings(on)),
+    ));
+    page.add(&usage);
 
     let clear = group(Some("Clear browsing data"));
     let history = line("History", "Every address you have been to");
@@ -196,5 +210,62 @@ fn remove(shell: &Shell, kinds: WebsiteDataKinds, said: &'static str) {
                 said
             });
         }
+    });
+}
+
+/// The lists under the main switch, and your own (Mac `ShieldListLines`).
+/// The rules box is one line: rules are separated by spaces.
+fn lists(shell: &Shell, blocker: &adw::PreferencesGroup) {
+    use copper_shield::lists::{Kind, rules_from_line};
+    for kind in [Kind::Ads, Kind::Trackers, Kind::Cookies, Kind::Regional] {
+        blocker.add(&switch(
+            shell,
+            kind.title(),
+            &shield::kind_detail::<Gtk>(kind),
+            shield::kind_on(shell, kind),
+            move |s, on| shield::set_kind(s, kind, on),
+        ));
+    }
+    let own = line(Kind::Custom.title(), &shield::custom_detail(shell));
+    let save = button("Save", false);
+    own.add_suffix(&save);
+    blocker.add(&own);
+    let (rules, url) = {
+        let s = shell.settings();
+        (
+            s.shield_custom_rules()
+                .split('\n')
+                .collect::<Vec<_>>()
+                .join(" "),
+            s.shield_custom_url().to_string(),
+        )
+    };
+    let address = adw::EntryRow::new();
+    address.set_title("A filter list's address (https://…)");
+    address.set_text(&url);
+    blocker.add(&address);
+    let typed = adw::EntryRow::new();
+    typed.set_title("||ads.example.com^   ##.banner   example.com##.popup");
+    typed.set_text(&rules);
+    blocker.add(&typed);
+    let weak = shell.downgrade();
+    let (row, typed, address) = (own.downgrade(), typed.downgrade(), address.downgrade());
+    save.connect_clicked(move |_| {
+        let (Some(s), Some(own), Some(typed), Some(address)) = (
+            weak.upgrade(),
+            row.upgrade(),
+            typed.upgrade(),
+            address.upgrade(),
+        ) else {
+            return;
+        };
+        let rules = rules_from_line(&typed.text());
+        let shown = own.downgrade();
+        let note = shield::save_custom(&s, &rules, &address.text(), move |_, trouble| {
+            if let (Some(t), Some(own)) = (trouble, shown.upgrade()) {
+                own.set_subtitle(&t);
+            }
+        });
+        own.set_subtitle(&note.unwrap_or_else(|| "Saved — loading…".into()));
     });
 }
