@@ -610,6 +610,12 @@ impl Browser {
         &self.closed
     }
 
+    /// Take the newest closed tab off the reopen list (a tab that only read,
+    /// `browser_read`'s).
+    pub fn forget_newest_closed(&mut self) -> Option<ClosedTab> {
+        self.closed.pop()
+    }
+
     /// Open (non-private) tabs whose address or title matches what was
     /// typed, as "Switch to Tab" completion rows (kind [`SuggestionKind::Open`]).
     pub fn open_tab_suggestions(&self, typed: &str, limit: usize) -> Vec<Suggestion> {

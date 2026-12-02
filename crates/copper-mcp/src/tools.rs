@@ -253,6 +253,8 @@ impl<H: Host> Mcp<H> {
             "browser_vault_note",
             "browser_handoff",
             catalogue::CLOUD_HISTORY,
+            // Its own tabs, never the caller's.
+            crate::read::NAME,
         ];
         // A named site's permissions read and write no page (`StateTools.tabless`).
         let tabless =
@@ -292,6 +294,7 @@ impl<H: Host> Mcp<H> {
                 ))]);
             }
             "browser_groups" => return Ok(vec![Content::text(self.groups_tool(args, ctx)?)]),
+            crate::read::NAME => return self.read_tool(args, ctx).await,
             "jev_run" | "jev_step" | "jev_observe" | "jev_extract" => {
                 return self.jev_tool(name, args, ctx).await;
             }
@@ -828,16 +831,12 @@ impl<H: Host> Mcp<H> {
         let view = ask
             .viewport
             .map(|(w, h)| ((w * zoom).round(), (h * zoom).round()));
-        let scrolled = page
-            .call_async("return [scrollX, scrollY];", None)
-            .await
-            .ok();
+        let scrolled = js(page, &copper_pagejs::page::metrics()).await.ok();
         page.pose(view, ask.dark).await.map_err(Failure)?;
         if let Some(dark) = ask.dark {
             // Until the page's media queries say so (a second at most).
-            let query = "return matchMedia('(prefers-color-scheme: dark)').matches;";
             for _ in 0..50 {
-                if page.call_async(query, None).await.ok() == Some(Value::Bool(dark)) {
+                if js(page, &copper_pagejs::page::dark()).await.ok() == Some(dark) {
                     break;
                 }
                 self.host.sleep(Duration::from_millis(20)).await;
@@ -845,14 +844,8 @@ impl<H: Host> Mcp<H> {
         }
         let shot = self.shoot(page, id, &ask, view).await;
         let _ = page.pose(None, None).await;
-        if let Some(Value::Array(xy)) = scrolled {
-            let n = |i: usize| xy.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-            let back = format!(
-                "window.scrollTo({{ left: {}, top: {}, behavior: 'instant' }}); return true;",
-                n(0),
-                n(1)
-            );
-            let _ = page.call_async(&back, None).await;
+        if let Some(at) = scrolled {
+            let _ = js(page, &copper_pagejs::tab::scroll_to(at.x, at.y)).await;
         }
         shot
     }

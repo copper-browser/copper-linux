@@ -239,6 +239,13 @@ pub trait Host: 'static {
     /// behind the user's tab (`jev_run` `newTab` + `private`).
     fn open_private_tab(&self, url: &str) -> TabId;
 
+    /// Open `url` in a read tab (`browser_read`): behind the user's, at the
+    /// end of the row; where the app can, it starts no download, opens no
+    /// window and is not on the reopen list once closed (Mac `readOnly`).
+    fn open_read_tab(&self, url: &str) -> TabId {
+        self.open_tab(url, false)
+    }
+
     /// Put a tab in front of the user, on purpose (`AgentTabs.show`).
     fn show_tab(&self, id: &TabId);
 

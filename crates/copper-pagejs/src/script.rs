@@ -157,6 +157,12 @@ scripts! {
     ConsoleEarly = "page/console_early.js", UserScript(DocumentStart, MainFrame), Page, None;
     /// After a click: how long until a short timer the page started fires (`late`).
     Due = "page/due.js", Call, Page, None;
+    /// `browser_read`: where the page stands (address, state, title, quiet, document mark).
+    ReadLook = "page/read_look.js", Call, Page, None;
+    /// `browser_read`: the page's address, title, text and links in one evaluation.
+    ReadCapture = "page/read_capture.js", Call, Page, None;
+    /// `copper shot --scheme`: whether `prefers-color-scheme: dark` matches.
+    Dark = "page/dark.js", Call, Page, None;
 
     // ---- Jev (Fork/MCP/Ultrafast.swift) ----
     /// `window.__jevFast`: observe, marker, check, resolve, covered, reveal, insert, arm, settle, …

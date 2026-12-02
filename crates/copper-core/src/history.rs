@@ -580,8 +580,16 @@ mod tests {
     #[test]
     fn listed_is_newest_first_without_domain_credits() {
         let mut h = History::new();
-        h.record_at("https://github.com/copper-browser/Copper", "Copper", SwiftDate(100.0));
-        h.record_at("https://news.ycombinator.com/", "Hacker News", SwiftDate(200.0));
+        h.record_at(
+            "https://github.com/copper-browser/Copper",
+            "Copper",
+            SwiftDate(100.0),
+        );
+        h.record_at(
+            "https://news.ycombinator.com/",
+            "Hacker News",
+            SwiftDate(200.0),
+        );
         let list = h.listed();
         assert_eq!(
             list.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
@@ -592,7 +600,13 @@ mod tests {
     #[test]
     fn empty_needle_is_everything() {
         let places: Vec<Trace> = (0..50)
-            .map(|n| place(&format!("site{n}.com/p"), &format!("Page {n}"), f64::from(n)))
+            .map(|n| {
+                place(
+                    &format!("site{n}.com/p"),
+                    &format!("Page {n}"),
+                    f64::from(n),
+                )
+            })
             .collect();
         assert_eq!(matching(&places, "  ").len(), 50);
     }
@@ -600,7 +614,11 @@ mod tests {
     #[test]
     fn words_match_in_any_order_across_address_and_title() {
         let places = [
-            place("github.com/copper-browser/copper/pull/204", "Fix history panel", 3.0),
+            place(
+                "github.com/copper-browser/copper/pull/204",
+                "Fix history panel",
+                3.0,
+            ),
             place("linear.app/exowatt/issue/42", "Copper settings", 2.0),
             place("example.com/blog", "Engineering notes", 1.0),
         ];
@@ -614,7 +632,11 @@ mod tests {
     #[test]
     fn letters_in_order_when_no_word_matches() {
         let places = [
-            place("github.com/copper-browser/copper/pull/204", "Fix history panel", 2.0),
+            place(
+                "github.com/copper-browser/copper/pull/204",
+                "Fix history panel",
+                2.0,
+            ),
             place("example.com/blog", "Engineering notes", 1.0),
         ];
         assert_eq!(
