@@ -266,19 +266,22 @@ impl History {
         self.generation += 1;
     }
 
-    /// The history panel: titled places matching `typed` in key or title,
+    /// The history panel: titled places matching `typed` ([`matching`]),
     /// newest first. Domain credits without a title are left out.
     pub fn search(&self, typed: &str) -> Vec<Trace> {
-        let needle = typed.trim().to_lowercase();
+        let listed = self.listed();
+        matching(&listed, typed).into_iter().cloned().collect()
+    }
+
+    /// Every titled place, newest first (Mac `HistoryFinder.listed`): every
+    /// visit to a page also credits its domain, and those credits are a
+    /// second copy of every line. Good for as long as
+    /// [`History::generation`] stays.
+    pub fn listed(&self) -> Vec<Trace> {
         let mut out: Vec<&Visit> = self
             .visits
             .values()
             .filter(|v| !v.is_front_door_credit())
-            .filter(|v| {
-                needle.is_empty()
-                    || v.key.contains(&needle)
-                    || v.title.to_lowercase().contains(&needle)
-            })
             .collect();
         out.sort_by(|a, b| {
             b.last
@@ -403,6 +406,81 @@ pub fn completion(typed: &str, options: &[Suggestion]) -> Option<String> {
     None
 }
 
+/// The places of `listed` that answer to `typed`, in its order (Mac
+/// `HistoryFinder.matching`, Copper#204). Words first, as the command bar
+/// matches them ([`words_fit`]); when no place has them all, the letters in
+/// order anywhere in an address or title ("ghpr" finds github.com/…/pull/…).
+pub fn matching<'a>(listed: &'a [Trace], typed: &str) -> Vec<&'a Trace> {
+    let needle = strip_typed(typed);
+    if needle.is_empty() {
+        return listed.iter().collect();
+    }
+    let lowered: Vec<String> = listed.iter().map(|t| t.title.to_lowercase()).collect();
+    let hits: Vec<&Trace> = listed
+        .iter()
+        .zip(&lowered)
+        .filter(|(t, title)| words_fit(&needle, &t.key, title))
+        .map(|(t, _)| t)
+        .collect();
+    if !hits.is_empty() {
+        return hits;
+    }
+    let letters: Vec<u8> = needle.bytes().filter(|b| *b != b' ').collect();
+    if letters.len() < 3 {
+        return Vec::new();
+    }
+    listed
+        .iter()
+        .zip(&lowered)
+        .filter(|(t, title)| in_order(&letters, &t.key) || in_order(&letters, title))
+        .map(|(t, _)| t)
+        .collect()
+}
+
+/// Whether a place fits `needle` (stripped, lowercase) as the command bar's
+/// words do (Mac `Launcher.Needle.score` is not nil): several words must each
+/// be in its address or title; one word starts its address, a label of its
+/// host, its title or a word of it, or — past one letter — is anywhere in
+/// its host or title, past two anywhere in its address.
+pub fn words_fit(needle: &str, key: &str, title: &str) -> bool {
+    if needle.contains(' ') {
+        return needle
+            .split(' ')
+            .filter(|w| !w.is_empty())
+            .all(|w| title.contains(w) || key.contains(w));
+    }
+    if key.starts_with(needle) || title.starts_with(needle) {
+        return true;
+    }
+    let host = &key[..key.find('/').unwrap_or(key.len())];
+    if !needle.contains('.') && host.split('.').any(|label| label.starts_with(needle)) {
+        return true;
+    }
+    if title
+        .match_indices(needle)
+        .any(|(at, _)| at > 0 && title.as_bytes()[at - 1] == b' ')
+    {
+        return true;
+    }
+    let length = needle.chars().count();
+    length >= 2 && (host.contains(needle) || title.contains(needle))
+        || length >= 3 && key.contains(needle)
+}
+
+/// Every byte of `letters`, in order, somewhere in `text`.
+fn in_order(letters: &[u8], text: &str) -> bool {
+    let mut at = 0;
+    for b in text.bytes() {
+        if b == letters[at] {
+            at += 1;
+            if at == letters.len() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn trace(v: &Visit) -> Trace {
     Trace {
         key: v.key.clone(),
@@ -479,3 +557,92 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("leboncoin.fr", "leboncoin"),
     ("lemonde.fr", "Le Monde"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Mac `HistoryFinderTests` (Copper#204).
+    fn place(key: &str, title: &str, last: f64) -> Trace {
+        Trace {
+            key: key.into(),
+            title: title.into(),
+            url: format!("https://{key}"),
+            last: SwiftDate(last),
+            count: 1,
+        }
+    }
+
+    fn keys(list: Vec<&Trace>) -> Vec<&str> {
+        list.into_iter().map(|t| t.key.as_str()).collect()
+    }
+
+    #[test]
+    fn listed_is_newest_first_without_domain_credits() {
+        let mut h = History::new();
+        h.record_at("https://github.com/copper-browser/Copper", "Copper", SwiftDate(100.0));
+        h.record_at("https://news.ycombinator.com/", "Hacker News", SwiftDate(200.0));
+        let list = h.listed();
+        assert_eq!(
+            list.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
+            ["news.ycombinator.com", "github.com/copper-browser/copper"]
+        );
+    }
+
+    #[test]
+    fn empty_needle_is_everything() {
+        let places: Vec<Trace> = (0..50)
+            .map(|n| place(&format!("site{n}.com/p"), &format!("Page {n}"), f64::from(n)))
+            .collect();
+        assert_eq!(matching(&places, "  ").len(), 50);
+    }
+
+    #[test]
+    fn words_match_in_any_order_across_address_and_title() {
+        let places = [
+            place("github.com/copper-browser/copper/pull/204", "Fix history panel", 3.0),
+            place("linear.app/exowatt/issue/42", "Copper settings", 2.0),
+            place("example.com/blog", "Engineering notes", 1.0),
+        ];
+        assert_eq!(
+            keys(matching(&places, "panel github")),
+            ["github.com/copper-browser/copper/pull/204"]
+        );
+        assert_eq!(matching(&places, "Copper").len(), 2);
+    }
+
+    #[test]
+    fn letters_in_order_when_no_word_matches() {
+        let places = [
+            place("github.com/copper-browser/copper/pull/204", "Fix history panel", 2.0),
+            place("example.com/blog", "Engineering notes", 1.0),
+        ];
+        assert_eq!(
+            keys(matching(&places, "ghpull")),
+            ["github.com/copper-browser/copper/pull/204"]
+        );
+        // Two letters is too few to go looking for them in order.
+        assert!(matching(&places, "qz").is_empty());
+    }
+
+    #[test]
+    fn twenty_thousand_places_are_found_quickly() {
+        let mut h = History::new();
+        for n in 0..20_000 {
+            h.record_at(
+                &format!("https://host{}.com/path/{n}", n % 700),
+                &format!("Some page title number {n}"),
+                SwiftDate(f64::from(n)),
+            );
+        }
+        let start = std::time::Instant::now();
+        let list = h.listed();
+        let hits = matching(&list, "number 19");
+        let fuzzy = matching(&list, "hst7pth");
+        let took = start.elapsed();
+        assert_eq!(list[0].key, "host399.com/path/19999");
+        assert!(!hits.is_empty() && !fuzzy.is_empty());
+        // Debug build; generous so CI never flakes.
+        assert!(took.as_secs_f64() < 2.0, "{took:?}");
+    }
+}
