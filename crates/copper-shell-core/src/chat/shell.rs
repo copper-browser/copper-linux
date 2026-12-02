@@ -124,7 +124,7 @@ impl<P: Platform> ChatHost for ShellChat<P> {
             if let Some(page) = mcp.host.page(&id) {
                 let call = copper_pagejs::page::text(None);
                 let body = call.function_body();
-                let read = page.call_async(&body, call.world().name());
+                let read = page.call_async(&body, copper_mcp::tools::world(&page, &call));
                 front.text = match timeout::<P::Loop, _>(PAGE_TEXT_WAIT, read).await {
                     Some(Ok(Value::String(s))) => Some(s),
                     _ => None,

@@ -50,6 +50,10 @@ png = "0.17"
 regex = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1", features = ["v4"] }
+# Chrome extensions (`extensions`): a CRX's RSA signature (the same ring
+# rustls links) and its zip's deflated files (the same miniz_oxide png links).
+ring = "0.17"
+miniz_oxide = "0.8"
 # The control API's channels (`tokio::sync`), driven from the UI main loop
 # and called from any thread; the cloud's and the passwords' own
 # multi-threaded runtimes, which the UI thread never blocks on.

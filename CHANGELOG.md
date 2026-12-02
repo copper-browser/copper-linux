@@ -7,6 +7,34 @@ release dates.
 
 ### Added
 
+- **Chrome extensions, shared half (for Copper for Windows).** A Chrome Web
+  Store link or id is fetched from the store's update address, its CRX3 (or
+  legacy CRX2) checked — the key must hash to the id asked for and sign the
+  zip — unpacked into `Extensions/<id>`, and listed in
+  `Extensions/installed.json` in the Mac's format; a folder with a
+  manifest.json is copied in as `local-…`. Each unpacked copy carries a
+  manifest `key` so it runs under the store's id. Manifest names, popups,
+  options pages and the Mac's "It will be able to" words are read here.
+  WebKitGTK has no WebExtensions, so Linux shows none (Mac `Crx.swift`,
+  `Extensions.swift`, "Chrome extensions, on WebKit").
+- **Agents work inside frames, where the engine reaches them.** On an engine
+  that runs script in a page's frames (WebView2 on Windows), browser_snapshot
+  shows each frame's content under its `- iframe` line, marked `[frame=f2]`,
+  with refs like `f2:e7`; that ref, or `frame: "f2"` beside a selector, is
+  clicked, typed into, hovered, selected, evaluated, read and screenshotted
+  in its frame, real input landing at the frame's place on the page (scrolled
+  in, a cover over it named). The Mac's words for a bad or gone frame. On
+  Linux (WebKitGTK runs script in the main frame only) snapshots show the
+  `- iframe` lines and a `frame` stays refused as before
+  (copper-browser/Copper#181).
+- **Copper's agent scripts can run in a world of their own.** The agent
+  helper, Jev's helper and the trail are marked for Copper's own isolated
+  world (`CopperAgent`), so a page can't see or replace `window.__copper`;
+  only browser_evaluate and the console recorder run in the page's world, and
+  browser_evaluate gets its element by a mark it takes off again. Used where
+  the engine keeps such a world (WebView2); on Linux they stay in the page's
+  world, as WebKitGTK forgets a named world between calls
+  (copper-browser/Copper#181).
 - **browser_read: many pages, or a web search, in one agent call.** 1–12
   addresses open at once in background tabs of their own, each read once it
   has really loaded (its own document, complete, titled, quiet a moment); the

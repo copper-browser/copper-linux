@@ -144,6 +144,27 @@ impl H {
         call.decode(json.as_deref()).map_err(|e| e.to_string())
     }
 
+    /// `browser_evaluate` as copper-mcp runs it: the ref's element marked in
+    /// Copper's world first, then the function in the page's.
+    pub async fn evaluate(
+        &self,
+        function: &str,
+        reference: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        if let Some(r) = reference
+            && !self.run(&copper_pagejs::page::mark(r, "t-eval")).await?
+        {
+            return Err(format!(
+                "{r} is not on the page any more; take a fresh browser_snapshot"
+            ));
+        }
+        self.run_json(&copper_pagejs::page::evaluate(
+            function,
+            reference.map(|r| ("t-eval", r)),
+        ))
+        .await
+    }
+
     /// The raw JSON of a call's result (`None` for `undefined`).
     pub async fn run_json<T>(&self, call: &Call<T>) -> Result<Option<String>, String> {
         let value = self

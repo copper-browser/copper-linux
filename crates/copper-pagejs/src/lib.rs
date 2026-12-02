@@ -37,7 +37,7 @@ pub mod tab;
 pub mod trail;
 
 pub use call::{Call, DecodeError, UserScript};
-pub use script::{FRAME_WORLD, Frames, Injection, Kind, Script, World};
+pub use script::{AGENT_WORLD, FRAME_WORLD, Frames, Injection, Kind, Script, World};
 
 /// `(source, world)` for a script: the raw asset and where it runs.
 pub fn source(script: Script) -> (&'static str, World) {
@@ -168,14 +168,84 @@ mod tests {
         let call = page::evaluate("() => document.title", None);
         assert!(
             call.function_body()
-                .ends_with("})({\"target\":\"\"}, (\n() => document.title\n));")
+                .ends_with("})({\"label\":\"\",\"token\":\"\"}, (\n() => document.title\n));")
         );
         // A plain expression and a trailing comment stay well-formed.
-        let call = page::evaluate("document.title // the title", Some("e2"));
+        let call = page::evaluate("document.title // the title", Some(("t1", "e2")));
+        assert!(call.function_body().ends_with(
+            "})({\"label\":\"e2\",\"token\":\"t1\"}, (\ndocument.title // the title\n));"
+        ));
+        // The page's own world, with nothing of Copper's installed first.
+        assert_eq!(call.world(), World::Page);
         assert!(
             call.function_body()
-                .ends_with("})({\"target\":\"ref:e2\"}, (\ndocument.title // the title\n));")
+                .starts_with("return (async ({ token, label }, f) =>")
         );
+    }
+
+    #[test]
+    fn agent_scripts_run_in_coppers_world() {
+        // What shares a global moves together: the helper and its calls, Jev, the trail.
+        for script in [
+            Script::PageHelper,
+            Script::Snapshot,
+            Script::SnapshotPart,
+            Script::Mark,
+            Script::Rect,
+            Script::JevFast,
+            Script::JevSettle,
+            Script::JevLeaving,
+            Script::TrailLayer,
+            Script::TrailClear,
+        ] {
+            assert_eq!(
+                script.world().name_in(true),
+                Some(AGENT_WORLD),
+                "{script:?}"
+            );
+            // Linux: the page's world (WebKitGTK does not keep a named world between calls).
+            assert_eq!(script.world().name(), None, "{script:?}");
+        }
+        // The page's own: what the agent evaluates, and the console recorder it reads.
+        for script in [
+            Script::Element,
+            Script::Console,
+            Script::ConsoleEarly,
+            Script::Due,
+            Script::FormsRelay,
+        ] {
+            assert_eq!(script.world().name_in(true), None, "{script:?}");
+        }
+        // Every installer's calls are in its world.
+        for &script in Script::ALL {
+            if let Some(installer) = script.requires() {
+                assert_eq!(script.world(), installer.world(), "{script:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn frame_parts_decode() {
+        let part = page::snapshot_part(None, true, 200, "f2:")
+            .decode(Some(
+                r#"{"at":[0,1],"shot":{"text":"- iframe\n- button \"OK\" [ref=f2:e1]","frames":[{"line":0,"at":0}]}}"#,
+            ))
+            .unwrap();
+        assert_eq!(part.at, [0, 1]);
+        assert_eq!(part.shot.frames, [page::FrameLine { line: 0, at: 0 }]);
+        let gone = page::frame_box(0, 1.0, 2.0, true)
+            .decode(Some(
+                r#"{"error":"covered by div#wall","blocked":true,"cover":"div#wall"}"#,
+            ))
+            .unwrap();
+        assert!(matches!(
+            gone,
+            page::FrameBox::Missing { cover: Some(_), .. }
+        ));
+        let at = page::frame_box(0, 1.0, 2.0, true)
+            .decode(Some(r#"{"x":10,"y":20}"#))
+            .unwrap();
+        assert_eq!(at, page::FrameBox::Found { x: 10.0, y: 20.0 });
     }
 
     #[test]
@@ -250,7 +320,7 @@ mod tests {
     fn source_pairs() {
         let (src, world) = source(Script::PageHelper);
         assert!(src.starts_with("// from Sources/Search/Fork/MCP/Page.swift:138 Page.helper"));
-        assert_eq!(world, World::Page);
+        assert_eq!(world, World::Agent);
         assert_eq!(Script::PageHelper.kind(), Kind::Installer);
         assert!(Script::PerfProbe.is_async());
     }

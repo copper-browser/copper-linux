@@ -43,6 +43,20 @@ let text: String = call.decode(value.to_json(0).as_deref())?;
   statement plus injection time, frames and world for `WebKitUserScript`.
 - `source(script) -> (&str, World)` returns the raw asset and its world.
 
+Worlds (Mac `WKContentWorld.copper`, Frames.swift): what Copper puts into a
+page to work it — the agent's helper, Jev's, the trail, the probe — runs in
+the isolated world `CopperAgent` (`AGENT_WORLD`), so a page that defines
+`window.__copper` itself is talking to nobody; the DOM is shared. Only
+`browser_evaluate` (`page/element.js`, handed its element by `page/mark.js`)
+and the console recorder run in the page's world. The forms relay's marks on
+boxes holding a secret Copper filled cross over as a `data-copper-secret`
+attribute, as its `__copperSecretFields` set can't.
+
+Frames: `page::snapshot_part` is one document's part of a snapshot (refs
+prefixed `fN:` in a frame, its `<iframe>` lines marked); `page::where_` and
+`page::frame_box` place a frame on the page. `copper_mcp::frames` puts the
+parts together where the engine reaches frames (`PageView::frames`).
+
 Message handlers (`messages::HANDLERS`): `officeScroll`, `officeVeil`,
 `officeImages`, `officeForms`, `canvas` in the page world, and `copperFrame` in
 the isolated world `CopperCanvasFrames`. WebKitGTK exposes them exactly as
@@ -78,9 +92,10 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 - **Console from document start.** On the Mac the console capture starts when
   the helper is installed (first page-tool call), so what a page logged while
   loading is lost. `page/console_early.js` (`page::console_early()`) is the
-  same capture as a document-start user script; the helper adopts its
-  `window.__copperLogs` instead of hooking `console` again. Entries, text and
-  the 200-line cap are unchanged, so `browser_console_messages` reads the same.
+  same capture as a document-start user script in the page's world, and
+  `page/console.js` reads its `window.__copperLogs` (putting it in first if a
+  page lacks it). Entries, text and the 200-line cap are unchanged, so
+  `browser_console_messages` reads the same.
 - **Instant scrolling into view.** `rect` and `click` scroll the target into
   view with `behavior: 'instant'`; the Mac's default follows CSS
   `scroll-behavior: smooth`, so on such pages the box was measured before the
@@ -120,61 +135,65 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 
 | File | `Script` | Swift origin | Kind | World | Installer |
 |---|---|---|---|---|---|
-| `page/helper.js` | `PageHelper` | `Fork/MCP/Page.swift:138` `Page.helper` | installer | page |  |
-| `page/snapshot.js` | `Snapshot` | `Fork/MCP/Page.swift:73` `Page.snapshot` | call | page | `page/helper.js` |
-| `page/rect.js` | `Rect` | `Fork/MCP/Page.swift:82` `Page.prepare` | call | page | `page/helper.js` |
-| `page/document_height.js` | `DocumentHeight` | `Fork/MCP/Page.swift:110` `Page.screenshot` | call | page |  |
-| `page/metrics.js` | `Metrics` | `Fork/MCP/Page.swift:223` `Page.screenshot` | call | page |  |
-| `page/click.js` | `Click` | `Fork/MCP/Tools.swift:310` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/hover.js` | `Hover` | `Fork/MCP/Tools.swift:320` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/element_at.js` | `ElementAt` | `Fork/MCP/Tools.swift:962` `Tools.elementAt` | call | page |  |
-| `page/click_at.js` | `ClickAt` | `Fork/MCP/Tools.swift:977` `Tools.clickAt` | call | page |  |
-| `page/focus.js` | `Focus` | `Fork/MCP/Tools.swift:334` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/set_value.js` | `SetValue` | `Fork/MCP/Tools.swift:341` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/submit.js` | `Submit` | `Fork/MCP/Tools.swift:349` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/fill.js` | `Fill` | `Fork/MCP/Tools.swift:360` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/key.js` | `Key` | `Fork/MCP/Tools.swift:370` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/select.js` | `Select` | `Fork/MCP/Tools.swift:377` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/drag.js` | `Drag` | `Fork/MCP/Tools.swift:390` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/drop.js` | `Drop` | `Fork/MCP/FileChooser.swift:131` `FileChooser.drop` | call | page | `page/helper.js` |
-| `page/has_text.js` | `HasText` | `Fork/MCP/Tools.swift:418` `Tools.dispatch` | call | page |  |
-| `page/scroll.js` | `Scroll` | `Fork/MCP/Tools.swift:439` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/text.js` | `Text` | `Fork/MCP/Tools.swift:444` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/console.js` | `Console` | `Fork/MCP/Tools.swift:447` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/find_text.js` | `FindText` | `Fork/MCP/Tools.swift:451` `Tools.dispatch` | call | page | `page/helper.js` |
-| `page/element.js` | `Element` | `Fork/MCP/Tools.swift:613` `Tools.dispatch` (`browser_evaluate`'s wrapper) | call | page | `page/helper.js` |
+| `page/helper.js` | `PageHelper` | `Fork/MCP/Page.swift:138` `Page.helper` | installer | `CopperAgent` |  |
+| `page/snapshot.js` | `Snapshot` | `Fork/MCP/Page.swift:73` `Page.snapshot` | call | `CopperAgent` | `page/helper.js` |
+| `page/snapshot_part.js` | `SnapshotPart` | `Fork/MCP/Frames.swift:155` `Frames.parts` | call | `CopperAgent` | `page/helper.js` |
+| `page/where.js` | `Where` | `Fork/MCP/Frames.swift:208` `Frames.offset` | call | `CopperAgent` | `page/helper.js` |
+| `page/frame_box.js` | `FrameBox` | `Fork/MCP/Frames.swift:216` `Frames.offset` | call | `CopperAgent` | `page/helper.js` |
+| `page/mark.js` | `Mark` | `Fork/MCP/Tools.swift:738` `Tools.evaluate` | call | `CopperAgent` | `page/helper.js` |
+| `page/rect.js` | `Rect` | `Fork/MCP/Page.swift:82` `Page.prepare` | call | `CopperAgent` | `page/helper.js` |
+| `page/document_height.js` | `DocumentHeight` | `Fork/MCP/Page.swift:110` `Page.screenshot` | call | `CopperAgent` |  |
+| `page/metrics.js` | `Metrics` | `Fork/MCP/Page.swift:223` `Page.screenshot` | call | `CopperAgent` |  |
+| `page/click.js` | `Click` | `Fork/MCP/Tools.swift:310` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/hover.js` | `Hover` | `Fork/MCP/Tools.swift:320` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/element_at.js` | `ElementAt` | `Fork/MCP/Tools.swift:962` `Tools.elementAt` | call | `CopperAgent` |  |
+| `page/click_at.js` | `ClickAt` | `Fork/MCP/Tools.swift:977` `Tools.clickAt` | call | `CopperAgent` |  |
+| `page/focus.js` | `Focus` | `Fork/MCP/Tools.swift:334` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/set_value.js` | `SetValue` | `Fork/MCP/Tools.swift:341` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/submit.js` | `Submit` | `Fork/MCP/Tools.swift:349` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/fill.js` | `Fill` | `Fork/MCP/Tools.swift:360` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/key.js` | `Key` | `Fork/MCP/Tools.swift:370` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/select.js` | `Select` | `Fork/MCP/Tools.swift:377` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/drag.js` | `Drag` | `Fork/MCP/Tools.swift:390` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/drop.js` | `Drop` | `Fork/MCP/FileChooser.swift:131` `FileChooser.drop` | call | `CopperAgent` | `page/helper.js` |
+| `page/has_text.js` | `HasText` | `Fork/MCP/Tools.swift:418` `Tools.dispatch` | call | `CopperAgent` |  |
+| `page/scroll.js` | `Scroll` | `Fork/MCP/Tools.swift:439` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/text.js` | `Text` | `Fork/MCP/Tools.swift:444` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/console.js` | `Console` | `Fork/MCP/Page.swift:610` `Page.console` | call | page | `page/console_early.js` |
+| `page/find_text.js` | `FindText` | `Fork/MCP/Tools.swift:451` `Tools.dispatch` | call | `CopperAgent` | `page/helper.js` |
+| `page/element.js` | `Element` | `Fork/MCP/Tools.swift:744` `Tools.evaluate` (`browser_evaluate`'s wrapper) | call | page |  |
 | `page/console_early.js` | `ConsoleEarly` | `Fork/MCP/Page.swift:138` `Page.helper` (its console capture) + `Page.consoleShim`'s short timers | user script: start, main frame | page |  |
 | `page/due.js` | `Due` | `Fork/MCP/Tools.swift:1036` `Tools.late` | call | page |  |
 | `page/read_look.js` | `ReadLook` | `Fork/MCP/Read.swift:685` `Tools.Read.look` | call | page |  |
 | `page/read_capture.js` | `ReadCapture` | `Fork/MCP/Read.swift:708` `Tools.Read.capture` | call | page |  |
 | `page/dark.js` | `Dark` | `Fork/MCP/Page.swift:267` `Page.screenshot` | call | page |  |
-| `jev/fast.js` | `JevFast` | `Fork/MCP/Ultrafast.swift:634` `Ultrafast.script` | installer | page |  |
-| `jev/observe.js` | `JevObserve` | `Fork/MCP/Ultrafast.swift:365` `Ultrafast.observe` | call | page | `jev/fast.js` |
-| `jev/observe_for.js` | `JevObserveFor` | `Fork/MCP/Ultrafast.swift:1218` `Ultrafast.observe` | call | page | `jev/fast.js` |
-| `jev/settle_read.js` | `JevSettleRead` | `Fork/MCP/Ultrafast.swift:1246` `Ultrafast.observe` | async call | page |  |
-| `jev/marker.js` | `JevMarker` | `Fork/MCP/Ultrafast.swift:1308` `Ultrafast.fresh` | call | page | `jev/fast.js` |
-| `jev/check.js` | `JevCheck` | `Fork/MCP/Ultrafast.swift:1326` `Ultrafast.fresh` | call | page | `jev/fast.js` |
-| `jev/resolve.js` | `JevResolve` | `Fork/MCP/Ultrafast.swift:1878` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/dom_click.js` | `JevDomClick` | `Fork/MCP/Ultrafast.swift:1915` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/select_all.js` | `JevSelectAll` | `Fork/MCP/Ultrafast.swift:1927` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/set_value.js` | `JevSetValue` | `Fork/MCP/Ultrafast.swift:731` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/settle.js` | `JevSettle` | `Fork/MCP/Ultrafast.swift:1246` `Ultrafast.observe` | async call | page |  |
-| `jev/scroll_by.js` | `JevScrollBy` | `Fork/MCP/Ultrafast.swift:1872` `Ultrafast.act` | call | page |  |
-| `jev/wait_change.js` | `JevWaitChange` | `Fork/MCP/UltrafastStrategies.swift:348` `Ultrafast.waitForChange` | async call | page |  |
-| `jev/reveal.js` | `JevReveal` | `Fork/MCP/Ultrafast.swift:1877` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/covered.js` | `JevCovered` | `Fork/MCP/Ultrafast.swift:2164` `Session.tick` | call | page | `jev/fast.js` |
-| `jev/insert.js` | `JevInsert` | `Fork/MCP/Ultrafast.swift:1923` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/lone_search.js` | `JevLoneSearch` | `Fork/MCP/Ultrafast.swift:1932` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/submit.js` | `JevSubmit` | `Fork/MCP/Ultrafast.swift:1934` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/arm.js` | `JevArm` | `Fork/MCP/Ultrafast.swift:1913` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/leaving.js` | `JevLeaving` | `Fork/MCP/Ultrafast.swift:1951` `Ultrafast.awaitLeaving` | call | page |  |
-| `jev/fired.js` | `JevFired` | `Fork/MCP/Ultrafast.swift:2660` `Session.tick` | call | page |  |
-| `jev/page_key.js` | `JevPageKey` | `Fork/MCP/Ultrafast.swift:1858` `Ultrafast.act` | call | page | `jev/fast.js` |
-| `jev/ready_state.js` | `JevReadyState` | `Fork/MCP/Ultrafast.swift:1276` `Ultrafast.observe` | call | page |  |
-| `trail/layer.js` | `TrailLayer` | `Fork/MCP/Trail.swift:146` `Trail.script` | installer | page |  |
-| `trail/glide.js` | `TrailGlide` | `Fork/MCP/Trail.swift:55` `Trail.glide` | async call | page | `trail/layer.js` |
-| `trail/fire.js` | `TrailFire` | `Fork/MCP/Trail.swift:140` `Trail.fire` | call | page | `trail/layer.js` |
-| `trail/clear.js` | `TrailClear` | `Fork/MCP/Trail.swift:106` `Trail.clear` | call | page |  |
+| `jev/fast.js` | `JevFast` | `Fork/MCP/Ultrafast.swift:634` `Ultrafast.script` | installer | `CopperAgent` |  |
+| `jev/observe.js` | `JevObserve` | `Fork/MCP/Ultrafast.swift:365` `Ultrafast.observe` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/observe_for.js` | `JevObserveFor` | `Fork/MCP/Ultrafast.swift:1218` `Ultrafast.observe` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/settle_read.js` | `JevSettleRead` | `Fork/MCP/Ultrafast.swift:1246` `Ultrafast.observe` | async call | `CopperAgent` |  |
+| `jev/marker.js` | `JevMarker` | `Fork/MCP/Ultrafast.swift:1308` `Ultrafast.fresh` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/check.js` | `JevCheck` | `Fork/MCP/Ultrafast.swift:1326` `Ultrafast.fresh` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/resolve.js` | `JevResolve` | `Fork/MCP/Ultrafast.swift:1878` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/dom_click.js` | `JevDomClick` | `Fork/MCP/Ultrafast.swift:1915` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/select_all.js` | `JevSelectAll` | `Fork/MCP/Ultrafast.swift:1927` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/set_value.js` | `JevSetValue` | `Fork/MCP/Ultrafast.swift:731` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/settle.js` | `JevSettle` | `Fork/MCP/Ultrafast.swift:1246` `Ultrafast.observe` | async call | `CopperAgent` |  |
+| `jev/scroll_by.js` | `JevScrollBy` | `Fork/MCP/Ultrafast.swift:1872` `Ultrafast.act` | call | `CopperAgent` |  |
+| `jev/wait_change.js` | `JevWaitChange` | `Fork/MCP/UltrafastStrategies.swift:348` `Ultrafast.waitForChange` | async call | `CopperAgent` |  |
+| `jev/reveal.js` | `JevReveal` | `Fork/MCP/Ultrafast.swift:1877` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/covered.js` | `JevCovered` | `Fork/MCP/Ultrafast.swift:2164` `Session.tick` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/insert.js` | `JevInsert` | `Fork/MCP/Ultrafast.swift:1923` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/lone_search.js` | `JevLoneSearch` | `Fork/MCP/Ultrafast.swift:1932` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/submit.js` | `JevSubmit` | `Fork/MCP/Ultrafast.swift:1934` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/arm.js` | `JevArm` | `Fork/MCP/Ultrafast.swift:1913` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/leaving.js` | `JevLeaving` | `Fork/MCP/Ultrafast.swift:1951` `Ultrafast.awaitLeaving` | call | `CopperAgent` |  |
+| `jev/fired.js` | `JevFired` | `Fork/MCP/Ultrafast.swift:2660` `Session.tick` | call | `CopperAgent` |  |
+| `jev/page_key.js` | `JevPageKey` | `Fork/MCP/Ultrafast.swift:1858` `Ultrafast.act` | call | `CopperAgent` | `jev/fast.js` |
+| `jev/ready_state.js` | `JevReadyState` | `Fork/MCP/Ultrafast.swift:1276` `Ultrafast.observe` | call | `CopperAgent` |  |
+| `trail/layer.js` | `TrailLayer` | `Fork/MCP/Trail.swift:146` `Trail.script` | installer | `CopperAgent` |  |
+| `trail/glide.js` | `TrailGlide` | `Fork/MCP/Trail.swift:55` `Trail.glide` | async call | `CopperAgent` | `trail/layer.js` |
+| `trail/fire.js` | `TrailFire` | `Fork/MCP/Trail.swift:140` `Trail.fire` | call | `CopperAgent` | `trail/layer.js` |
+| `trail/clear.js` | `TrailClear` | `Fork/MCP/Trail.swift:106` `Trail.clear` | call | `CopperAgent` |  |
 | `probe/perf.js` | `PerfProbe` | `Fork/MCP/Probe.swift:22` `Probe.script` | async call | page |  |
 | `forms/relay.js` | `FormsRelay` | `Forms.swift:102` `FormRelay.script` | user script: end, main frame | page |  |
 | `forms/without_passkeys.js` | `WithoutPasskeys` | `Forms.swift:90` `FormRelay.withoutPasskeys` | user script: start, all frames | page |  |

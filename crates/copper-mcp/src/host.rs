@@ -136,6 +136,32 @@ pub trait Page: Clone + 'static {
         world: Option<&str>,
     ) -> impl Future<Output = Result<Value, String>>;
 
+    /// The engine keeps Copper's own world for the scripts it puts into a
+    /// page (`PageView::AGENT_WORLD`): `copper_pagejs::World::Agent` calls
+    /// run there, not in the page's world.
+    const AGENT_WORLD: bool = false;
+
+    /// The page's frames are reachable (`PageView::FRAMES`): snapshots show
+    /// what is in them, and `frame` (f2) or a ref like `f2:e7` acts there.
+    const FRAMES: bool = false;
+
+    /// The frames script can run in now, by number (`PageView::frames`).
+    fn frames(&self) -> impl Future<Output = Vec<u32>> {
+        std::future::ready(Vec::new())
+    }
+
+    /// [`Page::call_async`] in frame `frame`: the Mac's words when it is
+    /// gone ([`crate::frames::gone`]).
+    fn call_in_frame(
+        &self,
+        frame: u32,
+        body: &str,
+        world: Option<&str>,
+    ) -> impl Future<Output = Result<Value, String>> {
+        let _ = (body, world);
+        std::future::ready(Err(crate::frames::gone(frame)))
+    }
+
     /// Paint an area of the page at a scale, as raw pixels, for the
     /// agent's screenshot (see `PageView::capture`).
     fn capture(&self, request: CaptureRequest) -> impl Future<Output = Result<Capture, String>>;
@@ -593,6 +619,36 @@ fn engine_error(e: copper_engine::EngineError) -> String {
 }
 
 impl<P: copper_engine::PageView + 'static> Page for EnginePage<P> {
+    const AGENT_WORLD: bool = P::AGENT_WORLD;
+    const FRAMES: bool = P::FRAMES;
+
+    fn frames(&self) -> impl Future<Output = Vec<u32>> {
+        self.page.frames()
+    }
+
+    fn call_in_frame(
+        &self,
+        frame: u32,
+        body: &str,
+        world: Option<&str>,
+    ) -> impl Future<Output = Result<Value, String>> {
+        let world = match world {
+            Some(name) => copper_engine::World::isolated(name),
+            None => copper_engine::World::Page,
+        };
+        let future = self
+            .page
+            .call_async_in_frame(frame, body, &Map::new(), &world);
+        let page = self.page.page_id();
+        async move {
+            let _waiting = Waiting::enter(page);
+            future.await.map_err(|e| match e {
+                copper_engine::EngineError::NotFound(_) => crate::frames::gone(frame),
+                other => engine_error(other),
+            })
+        }
+    }
+
     fn call_async(
         &self,
         body: &str,

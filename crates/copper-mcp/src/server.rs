@@ -206,9 +206,11 @@ impl<H: Host> Mcp<H> {
             "ping" => reply(json!({})),
             "tools/list" => {
                 let jev = self.settings.borrow().jev;
-                reply(
-                    json!({ "tools": catalogue::catalogue(jev, loopback, self.host.canvas_in_use()) }),
-                )
+                let mut tools = catalogue::catalogue(jev, loopback, self.host.canvas_in_use());
+                if <H::Page as crate::host::Page>::FRAMES {
+                    tools = catalogue::with_frames(tools);
+                }
+                reply(json!({ "tools": tools }))
             }
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");

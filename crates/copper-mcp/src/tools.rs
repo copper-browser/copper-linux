@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 use crate::agent_tabs::{fence, page_words, short};
 use crate::catalogue;
 use crate::drive::{looks_secret, string_list};
+use crate::frames::{self, Framed};
 use crate::host::{Content, HandoffAnswer, Host, Page, TabId, TabInfo};
 use crate::input;
 use crate::screenshot::{self, Answer, Geometry, Saved, ShotArgs, Subject};
@@ -63,7 +64,7 @@ pub(crate) async fn js<P: Page, T: DeserializeOwned>(
 
 /// Run a curated call and keep the raw JSON (for `Page.render`).
 pub(crate) async fn js_value<P: Page, T>(page: &P, call: &Call<T>) -> Result<Value, Failure> {
-    page.call_async(&call.function_body(), call.world().name())
+    page.call_async(&call.function_body(), world(page, call))
         .await
         .map_err(Failure)
 }
@@ -71,8 +72,14 @@ pub(crate) async fn js_value<P: Page, T>(page: &P, call: &Call<T>) -> Result<Val
 /// Fire-and-forget: the cosmetic trail never fails a tool.
 pub(crate) async fn cosmetic<P: Page, T>(page: &P, call: &Call<T>) {
     let _ = page
-        .call_async(&call.function_body(), call.world().name())
+        .call_async(&call.function_body(), world(page, call))
         .await;
+}
+
+/// The world a curated call runs in on this page's engine (Copper's own
+/// for the agent scripts where the engine keeps one).
+pub fn world<P: Page, T>(_page: &P, call: &Call<T>) -> Option<&'static str> {
+    call.world().name_in(P::AGENT_WORLD)
 }
 
 /// Mask (or, `on: false`, unmask) what shows `tab`'s secrets as plain text
@@ -148,6 +155,63 @@ fn locator(args: &Map<String, Value>) -> Result<Locator, Failure> {
         .ok_or_else(|| Failure::new("ref (from browser_snapshot) or selector required"))
 }
 
+/// What a page tool acts on, and the frame it is in (`Tools.Locator`): a
+/// ref `f3:e7` is ref e7 in frame f3, and `frame` beside a selector names
+/// the selector's frame. Where the engine reaches no frames, every ref and
+/// selector is the page's, as before.
+#[derive(Clone, Debug)]
+pub(crate) struct Target {
+    pub locator: Locator,
+    pub frame: Option<u32>,
+}
+
+impl Target {
+    /// A ref from a snapshot, its frame split off.
+    pub fn of_ref<P: Page>(reference: &str) -> Target {
+        match frames::split(reference).filter(|_| P::FRAMES) {
+            Some((frame, inner)) => Target {
+                locator: Locator::Ref(inner.into()),
+                frame: Some(frame),
+            },
+            None => Target {
+                locator: Locator::Ref(reference.into()),
+                frame: None,
+            },
+        }
+    }
+
+    /// `ref:e7`, or `f3 ref:e7` in a frame.
+    pub fn label(&self) -> String {
+        match self.frame {
+            Some(frame) => format!("f{frame} {}", self.locator.script()),
+            None => self.locator.script(),
+        }
+    }
+
+    /// The page seen from the target's document.
+    pub fn view<P: Page>(&self, page: &P) -> Framed<P> {
+        Framed::new(page.clone(), self.frame)
+    }
+}
+
+/// `frame` as a number (where the engine reaches frames).
+fn frame_arg<P: Page>(args: &Map<String, Value>) -> Result<Option<u32>, Failure> {
+    match arg_str(args, "frame").filter(|f| P::FRAMES && !f.trim().is_empty()) {
+        Some(raw) => frames::number(raw).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn target<P: Page>(args: &Map<String, Value>) -> Result<Target, Failure> {
+    match locator(args)? {
+        Locator::Ref(r) => Ok(Target::of_ref::<P>(&r)),
+        css @ Locator::Css(_) => Ok(Target {
+            locator: css,
+            frame: frame_arg::<P>(args)?,
+        }),
+    }
+}
+
 fn button(raw: Option<&str>) -> MouseButton {
     match raw {
         Some("right") => MouseButton::Right,
@@ -168,22 +232,37 @@ impl<H: Host> Mcp<H> {
     /// `hit` (anything about to be clicked or typed into), a cookie wall or a
     /// hidden field is an error naming it, never a click that lands on
     /// something else; a cover on its way out gets three more looks.
+    ///
+    /// In a frame, the box is the frame's offset (each level up) away, and
+    /// the frame is brought into view and must not be covered either.
     pub(crate) async fn prepare_target(
         &self,
         page: &H::Page,
-        target: &Locator,
+        target: &Target,
         hit: bool,
     ) -> Result<Rect, Failure> {
-        let call = pj::rect(target, hit);
-        let mut located = js(page, &call).await?;
+        let view = target.view(page);
+        let call = pj::rect(&target.locator, hit);
+        let mut located = js(&view, &call).await?;
         for _ in 0..3 {
             if !located.blocked() {
                 break;
             }
             self.host.sleep(Duration::from_millis(100)).await;
-            located = js(page, &call).await?;
+            located = js(&view, &call).await?;
         }
-        let rect = located.into_result(target).map_err(Failure)?;
+        let mut rect = match located.into_result(&target.locator) {
+            Ok(rect) => rect,
+            Err(e) if target.frame.is_some() => {
+                return Err(Failure(format!("f{} {e}", target.frame.unwrap_or(0))));
+            }
+            Err(e) => return Err(Failure(e)),
+        };
+        if let Some(frame) = target.frame {
+            let (ox, oy) = frames::offset(page, frame, rect.center(), hit).await?;
+            rect.x += ox;
+            rect.y += oy;
+        }
         Ok(rect.scaled(page.zoom()))
     }
 
@@ -422,9 +501,34 @@ impl<H: Host> Mcp<H> {
                 let interactive = arg_bool(args, "interactive").unwrap_or(false);
                 let limit = arg_f64(args, "limit").map_or(600, |l| l.max(0.0) as u32);
                 let selector = arg_str(args, "selector");
-                let text = js(&page, &pj::snapshot(selector, interactive, limit))
-                    .await
-                    .map_err(|_| Failure::new("snapshot gave nothing"))?;
+                let text = match frame_arg::<H::Page>(args)? {
+                    // One frame alone, in full.
+                    Some(frame) => {
+                        let view = Framed::new(page.clone(), Some(frame));
+                        let read =
+                            pj::snapshot_part(selector, interactive, limit, &format!("f{frame}:"));
+                        let part = js(&view, &read).await?;
+                        frames::stitch(
+                            &part.shot.text,
+                            &part.shot.frames,
+                            &part.at,
+                            &frames::parts(&page, interactive, limit).await,
+                        )
+                    }
+                    None if H::Page::FRAMES => {
+                        let read = pj::snapshot_part(selector, interactive, limit, "");
+                        let (top, parts) = futures_util::future::join(
+                            js(&page, &read),
+                            frames::parts(&page, interactive, limit),
+                        )
+                        .await;
+                        let top = top.map_err(|_| Failure::new("snapshot gave nothing"))?;
+                        frames::stitch(&top.shot.text, &top.shot.frames, &[], &parts)
+                    }
+                    None => js(&page, &pj::snapshot(selector, interactive, limit))
+                        .await
+                        .map_err(|_| Failure::new("snapshot gave nothing"))?,
+                };
                 Ok(vec![Content::Text(format!(
                     "{}\n\n{}",
                     self.page_line(&id),
@@ -432,7 +536,7 @@ impl<H: Host> Mcp<H> {
                 ))])
             }
             "browser_click" => {
-                let target = locator(args)?;
+                let target = target::<H::Page>(args)?;
                 let rect = self.prepare_target(&page, &target, true).await?;
                 let double = arg_bool(args, "doubleClick").unwrap_or(false);
                 let button_name = arg_str(args, "button").unwrap_or("left");
@@ -455,13 +559,17 @@ impl<H: Host> Mcp<H> {
                     .await
                     .map_err(Failure)?;
                 } else {
-                    js(&page, &pj::click(&target, double, button_name)).await?;
+                    js(
+                        &target.view(&page),
+                        &pj::click(&target.locator, double, button_name),
+                    )
+                    .await?;
                 }
                 self.late(&id, at, mark).await;
                 self.settle(&id, Duration::from_secs(3)).await;
                 Ok(vec![Content::Text(format!(
                     "Clicked {}. {}",
-                    element.map_or_else(|| target.script(), str::to_string),
+                    element.map_or_else(|| target.label(), str::to_string),
                     self.page_line(&id)
                 ))])
             }
@@ -519,7 +627,7 @@ impl<H: Host> Mcp<H> {
                 ))])
             }
             "browser_hover" => {
-                let target = locator(args)?;
+                let target = target::<H::Page>(args)?;
                 let rect = self.prepare_target(&page, &target, true).await?;
                 let element = arg_str(args, "element");
                 self.trail_target(&page, &rect, element, "HOVER").await;
@@ -535,15 +643,16 @@ impl<H: Host> Mcp<H> {
                     .await
                     .map_err(Failure)?;
                 } else {
-                    js(&page, &pj::hover(&target)).await?;
+                    js(&target.view(&page), &pj::hover(&target.locator)).await?;
                 }
                 Ok(vec![Content::Text(format!(
                     "Hovering {}",
-                    element.map_or_else(|| target.script(), str::to_string)
+                    element.map_or_else(|| target.label(), str::to_string)
                 ))])
             }
             "browser_type" => {
-                let target = locator(args)?;
+                let target = target::<H::Page>(args)?;
+                let view = target.view(&page);
                 let text = arg_str(args, "text").ok_or("text required")?;
                 let submit = arg_bool(args, "submit").unwrap_or(false);
                 let slowly = arg_bool(args, "slowly").unwrap_or(false);
@@ -559,18 +668,18 @@ impl<H: Host> Mcp<H> {
                         .await
                         .map_err(Failure)?;
                     self.host.sleep(Duration::from_millis(60)).await;
-                    act(&page, &pj::focus(&target)).await?;
+                    act(&view, &pj::focus(&target.locator)).await?;
                     if slowly {
                         page.input(InputEvent::Type(text.to_string()))
                             .await
                             .map_err(Failure)?;
                     } else {
-                        act(&page, &pj::set_value(&target, text)).await?;
+                        act(&view, &pj::set_value(&target.locator, text)).await?;
                     }
                 } else {
-                    act(&page, &pj::set_value(&target, text)).await?;
+                    act(&view, &pj::set_value(&target.locator, text)).await?;
                 }
-                let label = format!("{} {}", element.unwrap_or(""), target.script());
+                let label = format!("{} {}", element.unwrap_or(""), target.label());
                 let shown = if looks_secret(&label) {
                     "•••"
                 } else {
@@ -583,13 +692,13 @@ impl<H: Host> Mcp<H> {
                             .await
                             .map_err(Failure)?;
                     } else {
-                        js(&page, &pj::submit(&target)).await?;
+                        js(&view, &pj::submit(&target.locator)).await?;
                     }
                     self.settle(&id, Duration::from_secs(3)).await;
                 }
                 Ok(vec![Content::Text(format!(
                     "Typed into {}{}. {}",
-                    element.map_or_else(|| target.script(), str::to_string),
+                    element.map_or_else(|| target.label(), str::to_string),
                     if submit { " and submitted" } else { "" },
                     self.page_line(&id)
                 ))])
@@ -656,10 +765,10 @@ impl<H: Host> Mcp<H> {
                 ))])
             }
             "browser_select_option" => {
-                let target = locator(args)?;
+                let target = target::<H::Page>(args)?;
                 let values = string_list(args.get("values"));
                 Ok(vec![Content::Text(
-                    act(&page, &pj::select(&target, &values)).await?,
+                    act(&target.view(&page), &pj::select(&target.locator, &values)).await?,
                 )])
             }
             "browser_drag" => {
@@ -668,10 +777,10 @@ impl<H: Host> Mcp<H> {
                     return Err("startRef and endRef".into());
                 };
                 let from = self
-                    .prepare_target(&page, &Locator::Ref(a.into()), true)
+                    .prepare_target(&page, &Target::of_ref::<H::Page>(a), true)
                     .await?;
                 let to = self
-                    .prepare_target(&page, &Locator::Ref(b.into()), true)
+                    .prepare_target(&page, &Target::of_ref::<H::Page>(b), true)
                     .await?;
                 self.trail_target(&page, &from, arg_str(args, "startElement"), "DRAG")
                     .await;
@@ -699,8 +808,29 @@ impl<H: Host> Mcp<H> {
             "browser_take_screenshot" => self.screenshot(&page, &id, args).await,
             "browser_evaluate" => {
                 let function = arg_str(args, "function").ok_or("function required")?;
-                let call = pj::evaluate(function, arg_str(args, "ref").filter(|r| !r.is_empty()));
-                let run = pin!(js_value(&page, &call));
+                let reference = arg_str(args, "ref").filter(|r| !r.is_empty());
+                // The page's world has no refs: the element is marked in
+                // Copper's, in its frame, and the function runs there.
+                let (view, token) = match reference {
+                    Some(r) => {
+                        let target = Target::of_ref::<H::Page>(r);
+                        let view = target.view(&page);
+                        let token = uuid::Uuid::new_v4().simple().to_string();
+                        let inner = match &target.locator {
+                            Locator::Ref(inner) => inner.clone(),
+                            Locator::Css(_) => r.to_string(),
+                        };
+                        if !js(&view, &pj::mark(&inner, &token)).await? {
+                            return Err(Failure(format!(
+                                "{r} is not on the page any more; take a fresh browser_snapshot"
+                            )));
+                        }
+                        (view, Some(token))
+                    }
+                    None => (Framed::new(page.clone(), frame_arg::<H::Page>(args)?), None),
+                };
+                let call = pj::evaluate(function, token.as_deref().zip(reference));
+                let run = pin!(js_value(&view, &call));
                 let cap = pin!(self.host.sleep(Duration::from_secs(30)));
                 match select(run, cap).await {
                     Either::Left((Ok(value), _)) => Ok(vec![Content::Text(render(Some(&value)))]),
@@ -753,7 +883,7 @@ impl<H: Host> Mcp<H> {
                 let dy = number(args, "deltaY", 1_000_000.0)?;
                 let dx = number(args, "deltaX", 1_000_000.0)?.unwrap_or(0.0);
                 if let (Some(reference), None) = (arg_str(args, "ref"), dy) {
-                    self.prepare_target(&page, &Locator::Ref(reference.into()), false)
+                    self.prepare_target(&page, &Target::of_ref::<H::Page>(reference), false)
                         .await?;
                     return Ok(vec![Content::Text(format!(
                         "Scrolled {reference} into view"
@@ -771,8 +901,12 @@ impl<H: Host> Mcp<H> {
                 ))])
             }
             "browser_get_text" => {
-                let target = locator(args).ok();
-                let result = js_value(&page, &pj::text(target.as_ref())).await?;
+                // An element, or a frame's (or the page's) whole text.
+                let (view, locator) = match target::<H::Page>(args) {
+                    Ok(target) => (target.view(&page), Some(target.locator)),
+                    Err(_) => (Framed::new(page.clone(), frame_arg::<H::Page>(args)?), None),
+                };
+                let result = js_value(&view, &pj::text(locator.as_ref())).await?;
                 Ok(vec![Content::Text(fence(&render(Some(&result))))])
             }
             "browser_console_messages" => {
@@ -820,9 +954,9 @@ impl<H: Host> Mcp<H> {
         id: &TabId,
         args: &Map<String, Value>,
     ) -> Result<Vec<Content>, Failure> {
-        let ask = ShotArgs::parse(args).map_err(Failure)?;
+        let ask = ShotArgs::parse(args, H::Page::FRAMES).map_err(Failure)?;
         if ask.viewport.is_none() && ask.dark.is_none() {
-            return self.shoot(page, id, &ask, None).await;
+            return self.shoot(page, id, args, &ask, None).await;
         }
         // `copper shot --size/--scheme` (Mac Copper#203): the page laid out
         // at that viewport and seeing that scheme for this picture alone,
@@ -842,7 +976,7 @@ impl<H: Host> Mcp<H> {
                 self.host.sleep(Duration::from_millis(20)).await;
             }
         }
-        let shot = self.shoot(page, id, &ask, view).await;
+        let shot = self.shoot(page, id, args, &ask, view).await;
         let _ = page.pose(None, None).await;
         if let Some(at) = scrolled {
             let _ = js(page, &copper_pagejs::tab::scroll_to(at.x, at.y)).await;
@@ -855,13 +989,17 @@ impl<H: Host> Mcp<H> {
         &self,
         page: &H::Page,
         id: &TabId,
+        args: &Map<String, Value>,
         ask: &ShotArgs,
         view: Option<(f64, f64)>,
     ) -> Result<Vec<Content>, Failure> {
         let zoom = page.zoom().max(0.01);
         let target = match &ask.subject {
-            Subject::Ref(r) => Some(Locator::Ref(r.clone())),
-            Subject::Selector(css) => Some(Locator::Css(css.clone())),
+            Subject::Ref(r) => Some(Target::of_ref::<H::Page>(r)),
+            Subject::Selector(css) => Some(Target {
+                locator: Locator::Css(css.clone()),
+                frame: frame_arg::<H::Page>(args)?,
+            }),
             Subject::Page | Subject::Region(_) => None,
         };
         let element = match &target {
@@ -893,7 +1031,7 @@ impl<H: Host> Mcp<H> {
             document: metrics.map_or(viewport, |m| (m.width, m.height)),
             scroll: metrics.map_or((0.0, 0.0), |m| (m.x, m.y)),
         };
-        let label = target.as_ref().map(Locator::script).unwrap_or_default();
+        let label = target.as_ref().map(Target::label).unwrap_or_default();
         let plan = screenshot::plan(ask, &geometry, element, &label).map_err(Failure)?;
         let first = screenshot::fit(plan.rect.width, plan.rect.height, ask.scale);
         // Secret redaction: a picture can't be scrubbed after it is taken, so

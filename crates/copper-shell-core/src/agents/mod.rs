@@ -501,7 +501,7 @@ fn engine_script(s: &copper_pagejs::UserScript) -> copper_engine::UserScript {
         copper_pagejs::Frames::AllFrames => Frames::All,
     };
     u.world = match s.world {
-        copper_pagejs::World::Page => World::Page,
+        copper_pagejs::World::Page | copper_pagejs::World::Agent => World::Page,
         copper_pagejs::World::Isolated(n) => World::Isolated(n.to_string()),
     };
     u

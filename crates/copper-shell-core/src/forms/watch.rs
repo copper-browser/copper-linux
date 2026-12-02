@@ -97,7 +97,7 @@ pub fn engine_script(s: &copper_pagejs::UserScript) -> UserScript {
 
 pub fn engine_world(w: copper_pagejs::World) -> World {
     match w {
-        copper_pagejs::World::Page => World::Page,
+        copper_pagejs::World::Page | copper_pagejs::World::Agent => World::Page,
         copper_pagejs::World::Isolated(n) => World::Isolated(n.to_string()),
     }
 }
