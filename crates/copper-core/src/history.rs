@@ -368,10 +368,7 @@ impl History {
     /// second copy of every line. Good for as long as
     /// [`History::generation`] stays.
     pub fn listed(&self) -> Vec<Trace> {
-        let mut out: Vec<&Visit> = self
-            .seen()
-            .filter(|v| !v.is_front_door_credit())
-            .collect();
+        let mut out: Vec<&Visit> = self.seen().filter(|v| !v.is_front_door_credit()).collect();
         out.sort_by(|a, b| {
             b.last
                 .0
