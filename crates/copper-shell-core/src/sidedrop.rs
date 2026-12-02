@@ -64,6 +64,9 @@ pub enum Anchor {
     BeforeFolder(String),
     /// Onto a folder's own line: in it, first.
     Into(String),
+    /// Onto the middle of a top-level Saved row: a new folder of the two
+    /// ([`crate::agents::groups::fold`]), the dropped one second.
+    Onto(TabId),
     /// The block's end, at the top level.
     End,
 }
@@ -156,6 +159,19 @@ fn spot(lines: &[Line], y: f32, saved: bool, empty: f32, half: f32) -> Spot {
             }
         }
         Kind::Tab(id) => {
+            // The middle 40% of a top-level Saved row is the row itself:
+            // let go there, the two make a folder. Its top and bottom stay
+            // the gaps above and below (Mac #210).
+            let rel = (y - line.top) / (line.bottom - line.top).max(1.0);
+            if saved && line.depth == 0 && line.group.is_none() && (0.3..=0.7).contains(&rel) {
+                return Spot {
+                    saved,
+                    anchor: Anchor::Onto(id.clone()),
+                    group: None,
+                    depth: 0,
+                    y: line.middle(),
+                };
+            }
             if y < line.middle() {
                 return before(line, saved, half);
             }
@@ -211,7 +227,7 @@ pub fn index(
     let at = |id: &TabId| rest.iter().position(|(t, _)| t == id);
     match &spot.anchor {
         Anchor::Before(id) => at(id).unwrap_or(end),
-        Anchor::After(id) => at(id).map_or(end, |p| p + 1),
+        Anchor::After(id) | Anchor::Onto(id) => at(id).map_or(end, |p| p + 1),
         Anchor::BeforeFolder(g) | Anchor::Into(g) => rest
             .iter()
             .position(|(t, s)| *s == spot.saved && in_folder(t, g))
@@ -229,6 +245,10 @@ pub fn stays(
     row: &[(TabId, bool)],
     in_folder: impl Fn(&TabId, &str) -> bool,
 ) -> bool {
+    // Onto another row always does something (a folder), wherever it lands.
+    if let Anchor::Onto(id) = &spot.anchor {
+        return id == moving;
+    }
     if matches!(&spot.anchor, Anchor::Before(id) | Anchor::After(id) if id == moving) {
         return true;
     }
@@ -436,6 +456,32 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn the_middle_of_a_loose_saved_row_is_the_row() {
+        // a: 82–112. 30–70% is 91–103.
+        let s = spot_at(97.0);
+        assert_eq!(
+            (&s.anchor, &s.group, s.depth, s.y),
+            (&Anchor::Onto(id("a")), &None, 0, 97.0)
+        );
+        assert_eq!(spot_at(89.0).anchor, Anchor::Before(id("a")));
+        assert_eq!(spot_at(106.0).anchor, Anchor::After(id("a")));
+        // A row inside a folder is never one to fold onto.
+        assert_eq!(spot_at(160.0).anchor, Anchor::Before(id("c")));
+        assert_eq!(spot_at(162.0).anchor, Anchor::Before(id("d")));
+        // Nor a Today row.
+        assert_eq!(spot_at(289.0).anchor, Anchor::After(id("t")));
+    }
+
+    #[test]
+    fn onto_itself_is_its_own_place_onto_another_lands_after_it() {
+        let s = spot_at(97.0);
+        assert!(stays(&s, &id("a"), None, &row(), in_folder));
+        assert!(!stays(&s, &id("c"), Some("W"), &row(), in_folder));
+        assert_eq!(index(&s, &id("t"), &row(), in_folder), 1);
+        assert_eq!(index(&s, &id("c"), &row(), in_folder), 1);
     }
 
     #[test]
