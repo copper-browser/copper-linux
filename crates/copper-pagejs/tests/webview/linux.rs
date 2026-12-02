@@ -1755,6 +1755,7 @@ async fn tab_plumbing(h: &H) -> Res {
         h.js("getSelection().toString()").await?,
         json!("Some selectable words")
     );
+    ensure_eq!(h.run(&tab::selection()).await?, "Some selectable words");
     ensure_eq!(h.run(&tab::clear_selection()).await?, true);
     ensure_eq!(h.js("getSelection().rangeCount").await?, json!(0));
     // localStorage import.

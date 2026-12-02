@@ -205,6 +205,7 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 | `tab/image_relay.js` | `ImageRelay` | `ImageMenu.swift:32` `ImageRelay.watch` | user script: start, all frames | page |  |
 | `tab/favicons.js` | `Favicons` | `Icons.swift:238` `Favicons.probe` | call | page |  |
 | `tab/clear_selection.js` | `ClearSelection` | `Browser.swift:198` `Browser.closeFind` | call | page |  |
+| `tab/selection.js` | `Selection` | `Fork/CleanLinks.swift:154` `Browser.copyHighlightLink` | call | page |  |
 | `tab/ready_state.js` | `ReadyState` | `Tab.swift:966` `Tab.loadAndVerify` | call | page |  |
 | `tab/scroll_to.js` | `ScrollTo` | `Tab.swift:1376` `PageView.smartMagnify` | call | page |  |
 | `tab/smart_zoom.js` | `SmartZoom` | `Tab.swift:1395` `PageView.smart` | call | page |  |

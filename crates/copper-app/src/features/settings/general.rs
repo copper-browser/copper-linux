@@ -85,7 +85,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let search = group(Some("Search"));
     let current = shell.settings().search_engine().id;
     let at = ENGINES.iter().position(|e| e.id == current).unwrap_or(0);
-    let names: Vec<&str> = ENGINES.iter().map(|e| e.name).collect();
+    let names: Vec<&str> = ENGINES.iter().map(|e| &*e.name).collect();
     search.add(&combo(
         shell,
         "Search with",

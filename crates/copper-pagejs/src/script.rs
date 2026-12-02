@@ -291,6 +291,8 @@ scripts! {
     Favicons = "tab/favicons.js", Call, Page, None;
     /// Clear the selection (closing find).
     ClearSelection = "tab/clear_selection.js", Call, Page, None;
+    /// The page's selected text (Copy Link to Highlight).
+    Selection = "tab/selection.js", Call, Page, None;
     /// `document.readyState`.
     ReadyState = "tab/ready_state.js", Call, Page, None;
     /// `window.scrollTo`.
