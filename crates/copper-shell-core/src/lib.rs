@@ -49,6 +49,7 @@ pub mod forms;
 pub mod main_loop;
 pub mod options;
 pub mod palette;
+pub mod peek;
 pub mod permit;
 pub mod pinlight;
 pub mod pins;
