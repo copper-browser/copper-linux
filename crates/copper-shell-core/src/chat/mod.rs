@@ -24,7 +24,9 @@
 //! | [`history`] | the model's side of the conversation | `Agent.sealed`, `Agent.arguments` |
 //! | [`transcript`] | the person's side, and `state().items` | `Agent.Item`, `AgentPane.blocks`, `AddonBridge.item` |
 //! | [`words`] | every sentence it says | `Agent.system`, notes, `Agent.doing` |
+//! | [`coverage`] | the coverage loop's counting: rows of JSON asked for, and filled | `Coverage` |
 
+pub mod coverage;
 pub mod history;
 pub mod host;
 pub mod shell;
@@ -36,12 +38,13 @@ pub mod words;
 mod tests;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use copper_mcp::drive::DriveEvent;
 use copper_mcp::intelligence::{self, Effective, Lane, Tier};
+use futures_util::stream::{self, StreamExt};
 use serde_json::{Map, Value, json};
 
 use history::{Broken, Message, message};
@@ -106,8 +109,8 @@ struct State {
     busy: bool,
     /// "Thinking…", "Reading the page…", "Stopped".
     status: String,
-    /// The model's side, in the wire shape.
-    messages: Vec<Message>,
+    /// The pane's own conversation with the model (helpers have their own).
+    convo: Rc<RefCell<Convo>>,
     /// Which question owns the transcript. Stop and Clear move it on, so a
     /// question still unwinding (a request in flight, a tool finishing) can
     /// never write into the next one.
@@ -119,6 +122,49 @@ struct State {
     live_run: Option<u64>,
     /// This agent's own Jev run, while it runs.
     own_jev: Option<u64>,
+}
+
+/// One conversation with the model: the pane's, or a coverage helper's
+/// (`Agent.Convo`), with the pages its tools loaded for this question.
+#[derive(Default)]
+struct Convo {
+    /// The model's side, in the wire shape.
+    messages: Vec<Message>,
+    /// Pages loaded this question ([`coverage::canon`]).
+    pages: HashSet<String>,
+}
+
+impl Convo {
+    fn seal(&mut self) {
+        self.messages = history::sealed(&self.messages);
+    }
+}
+
+/// What every turn of one question is asked with, read once per question.
+struct Ask {
+    tools: Vec<Value>,
+    turns: i64,
+    cloud: bool,
+    model: String,
+    net: wire::Net,
+    keys: intelligence::Keys,
+    claude: Option<std::sync::Arc<copper_mcp::claude::Account>>,
+    ticket: u64,
+}
+
+/// The coverage loop's knobs, as measured on the bench (`Agent.Cover`).
+mod cover {
+    use std::time::Duration;
+    /// Covered share of asked rows × fields that ends the loop.
+    pub const TARGET: f64 = 0.95;
+    /// Rows per helper, and helpers at once.
+    pub const BATCH: usize = 10;
+    pub const PARALLEL: usize = 3;
+    /// Times a row is asked for before it is left as it is.
+    pub const TRIES: usize = 2;
+    /// From the question's start; no helper starts with under `MIN_LEFT` to go.
+    pub const BUDGET: Duration = Duration::from_secs(3600);
+    pub const MIN_LEFT: Duration = Duration::from_secs(300);
 }
 
 impl State {
@@ -179,7 +225,7 @@ impl<H: ChatHost> Chat<H> {
     }
 
     /// `copper.agent.state()`: `{available, busy, models, model, items,
-    /// pageContext, status}`.
+    /// pageContext, coverage, status}`.
     pub fn state(&self) -> Value {
         let eff = self.effective();
         let ready = eff.model_ready();
@@ -194,7 +240,7 @@ impl<H: ChatHost> Chat<H> {
                 })
             })
             .collect();
-        let page_context = self.inner.host.config().page_context();
+        let config = self.inner.host.config();
         let s = self.inner.state.borrow();
         json!({
             "available": ready,
@@ -202,7 +248,8 @@ impl<H: ChatHost> Chat<H> {
             "models": models,
             "model": eff.keys.tier.name(),
             "items": transcript::items_json(&s.items, &s.runs, s.busy, &s.status),
-            "pageContext": page_context,
+            "pageContext": config.page_context(),
+            "coverage": config.coverage(),
             "status": s.status,
         })
     }
@@ -246,7 +293,7 @@ impl<H: ChatHost> Chat<H> {
             inner.run(text, ticket).await;
             inner.edit(|s| {
                 if s.generation == ticket {
-                    s.messages = history::sealed(&s.messages);
+                    s.convo.borrow_mut().seal();
                     s.busy = false;
                 }
             });
@@ -264,7 +311,7 @@ impl<H: ChatHost> Chat<H> {
         }
         let jev = self.inner.edit(|s| {
             s.generation += 1;
-            s.messages = history::sealed(&s.messages);
+            s.convo.borrow_mut().seal();
             let now = SystemTime::now();
             for item in s
                 .items
@@ -294,7 +341,7 @@ impl<H: ChatHost> Chat<H> {
             s.busy = false;
             s.status.clear();
             s.items.clear();
-            s.messages.clear();
+            *s.convo.borrow_mut() = Convo::default();
             s.runs.clear();
             s.own_jev.take().is_some()
         });
@@ -556,40 +603,70 @@ impl<H: ChatHost> Inner<H> {
     }
 
     /// One question, to its answer, a failure, Stop or the round budget
-    /// (`Agent.run`).
+    /// (`Agent.run`); then, for an answer of JSON rows, the coverage loop.
     async fn run(&self, text: String, ticket: u64) {
+        let convo = self.state.borrow().convo.clone();
         {
-            let mut s = self.state.borrow_mut();
-            s.messages = history::sealed(&s.messages);
+            let mut c = convo.borrow_mut();
+            c.messages = history::sealed(&c.messages);
+            c.pages.clear();
         }
+        let started = Instant::now();
         let source = self.host.intelligence();
         let eff = self.effective(&source);
         let content = self.question(&text).await;
         if !self.live(ticket) {
             return;
         }
-        let asked = self.edit(|s| {
-            s.messages
+        let asked = self.edit(|_| {
+            let mut c = convo.borrow_mut();
+            c.messages
                 .push(message(json!({ "role": "user", "content": content })));
-            s.messages.len() - 1
+            c.messages.len() - 1
         });
         let jev = self.host.jev_mode() && eff.jev_ready();
-        // Read once per question, so every round sends the same tool bytes.
-        let tools = model_tools(&self.host.catalogue(jev));
         // Read once: a cloud refresh mid-run does not move the goalposts.
         let (turns, cloud) = budget(
             self.host.config().effective_max_turns(),
             source.cloud.as_ref().and_then(|c| c.agent_max_turns()),
         );
-        let model = intelligence::model(&eff.keys, None);
-        let net = self.net();
-        // The lane is read once per question, like the keys.
-        let claude = self.host.claude().filter(|_| eff.keys.lane == Lane::Claude);
+        let ask = Ask {
+            // Read once per question, so every round sends the same tool bytes.
+            tools: model_tools(&self.host.catalogue(jev)),
+            turns,
+            cloud,
+            model: intelligence::model(&eff.keys, None),
+            net: self.net(),
+            // The lane is read once per question, like the keys.
+            claude: self.host.claude().filter(|_| eff.keys.lane == Lane::Claude),
+            keys: eff.keys,
+            ticket,
+        };
+        let Some(draft) = self.turns(&convo, asked, &ask, None, false).await else {
+            return;
+        };
+        if self.host.config().coverage() {
+            self.cover(&text, &draft, &ask, started).await;
+        }
+    }
+
+    /// The model's turns on one conversation, tools run between them, until
+    /// it answers in words: that answer, or `None` when it ended without one
+    /// (stopped, failed, out of turns, or past `deadline`). A coverage
+    /// helper's (`helper`) words are asides, and it runs out of turns quietly.
+    async fn turns(
+        &self,
+        convo: &Rc<RefCell<Convo>>,
+        asked: usize,
+        ask: &Ask,
+        deadline: Option<Instant>,
+        helper: bool,
+    ) -> Option<String> {
         let mut cutoffs = 0;
         let mut nudged = false;
-        for turn in 0..turns {
-            if !self.live(ticket) {
-                return;
+        for turn in 0..ask.turns {
+            if !self.live(ask.ticket) || deadline.is_some_and(|d| Instant::now() > d) {
+                return None;
             }
             self.edit(|s| {
                 s.status = if turn == 0 {
@@ -598,13 +675,15 @@ impl<H: ChatHost> Inner<H> {
                     format!("Thinking… ({})", turn + 1)
                 }
             });
-            let history = history::sealed(&self.state.borrow().messages);
-            let reply = match &claude {
-                Some(account) => wire::complete_claude(account, &model, &history, &tools).await,
-                None => wire::complete(&net, &eff.keys, &model, &history, &tools).await,
+            let history = history::sealed(&convo.borrow().messages);
+            let reply = match &ask.claude {
+                Some(account) => {
+                    wire::complete_claude(account, &ask.model, &history, &ask.tools).await
+                }
+                None => wire::complete(&ask.net, &ask.keys, &ask.model, &history, &ask.tools).await,
             };
-            if !self.live(ticket) {
-                return;
+            if !self.live(ask.ticket) {
+                return None;
             }
             let reply = match reply {
                 Ok(r) => r,
@@ -614,22 +693,155 @@ impl<H: ChatHost> Inner<H> {
                         s.items.push(Item::failure(e.words()));
                         // On the first turn the model never saw the question,
                         // so it goes; later, the tool results stay.
-                        if turn == 0 && s.messages.len() > asked {
-                            s.messages.truncate(asked);
+                        let mut c = convo.borrow_mut();
+                        if turn == 0 && c.messages.len() > asked {
+                            c.messages.truncate(asked);
                         }
-                        s.messages = history::sealed(&s.messages);
+                        c.messages = history::sealed(&c.messages);
                         s.status.clear();
                     });
-                    return;
+                    return None;
                 }
             };
-            match self.turn(reply, &mut cutoffs, &mut nudged, ticket).await {
+            match self
+                .turn(convo, reply, &mut cutoffs, &mut nudged, ask.ticket, helper)
+                .await
+            {
                 Turn::Again => {}
-                Turn::Done => return,
+                Turn::Done(answer) => return answer,
             }
         }
         self.edit(|s| {
-            s.items.push(Item::failure(words::stop_note(turns, cloud)));
+            if !helper {
+                s.items
+                    .push(Item::failure(words::stop_note(ask.turns, ask.cloud)));
+            }
+            s.status.clear();
+        });
+        None
+    }
+
+    /// After a draft answer of JSON rows ([`coverage::spec`]): while rows are
+    /// missing fields or a loaded source, fresh helper conversations — the
+    /// same model and tools, the question plus only their batch of rows — are
+    /// asked for them, [`cover::PARALLEL`] at once, and a row they cover
+    /// better replaces the draft's. Ends when coverage holds, every missing
+    /// row was asked [`cover::TRIES`] times, two rounds bring nothing, or time
+    /// is up. The answer is then the draft with its rows merged
+    /// (`Agent.cover`).
+    async fn cover(&self, question: &str, draft: &str, ask: &Ask, started: Instant) {
+        let Some(asked) = coverage::spec(question) else {
+            return;
+        };
+        let spec = coverage::fit(&asked, &coverage::rows(draft, &asked));
+        let mut table = coverage::table(&coverage::rows(draft, &spec), &spec);
+        let main = self.state.borrow().convo.clone();
+        let mut loaded = main.borrow().pages.clone();
+        let mut count = coverage::count(&table, &spec, &loaded);
+        let deadline = started + cover::BUDGET;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let mut tries: HashMap<String, usize> = HashMap::new();
+        let (mut short_tries, mut idle, mut helpers) = (0, 0, 0);
+        while self.live(ask.ticket) {
+            let todo: Vec<String> = count
+                .missing
+                .iter()
+                .filter(|k| tries.get(*k).copied().unwrap_or(0) < cover::TRIES)
+                .cloned()
+                .collect();
+            let short = if short_tries < cover::TRIES {
+                count.short
+            } else {
+                0
+            };
+            if count.ratio >= cover::TARGET
+                || (todo.is_empty() && short == 0)
+                || idle >= 2
+                || left() < cover::MIN_LEFT
+            {
+                break;
+            }
+            for k in &todo {
+                *tries.entry(k.clone()).or_default() += 1;
+            }
+            if short > 0 {
+                short_tries += 1;
+            }
+            let jobs = if todo.is_empty() {
+                vec![Vec::new()]
+            } else {
+                coverage::batches(&todo, cover::BATCH)
+            };
+            // Written before any merge: every helper sees the draft as it stood.
+            let prompts: Vec<String> = jobs
+                .iter()
+                .enumerate()
+                .map(|(i, items)| {
+                    let short = if i == 0 { short } else { 0 };
+                    coverage::batch_prompt(question, &spec, items, &table, short)
+                })
+                .collect();
+            self.edit(|s| {
+                s.items
+                    .push(Item::new(Kind::Note, coverage::note(todo.len() + short)))
+            });
+            let before = count.done;
+            let answers: Vec<(Vec<String>, String, HashSet<String>)> =
+                stream::iter(jobs.into_iter().zip(prompts))
+                    .map(|(items, prompt)| async move {
+                        // A helper that would start with too little time left doesn't.
+                        if left() < cover::MIN_LEFT {
+                            return None;
+                        }
+                        let helper = Rc::new(RefCell::new(Convo {
+                            messages: vec![message(json!({ "role": "user", "content": prompt }))],
+                            pages: HashSet::new(),
+                        }));
+                        let reply = self.turns(&helper, 0, ask, Some(deadline), true).await?;
+                        let pages = std::mem::take(&mut helper.borrow_mut().pages);
+                        Some((items, reply, pages))
+                    })
+                    .buffer_unordered(cover::PARALLEL)
+                    .filter_map(std::future::ready)
+                    .collect()
+                    .await;
+            if !self.live(ask.ticket) {
+                return;
+            }
+            helpers += answers.len();
+            for (items, reply, pages) in answers {
+                loaded.extend(pages);
+                let items: HashSet<String> = items.into_iter().collect();
+                let rows = coverage::rows(&reply, &spec);
+                coverage::absorb(&mut table, &rows, &spec, &loaded, Some(&items));
+            }
+            count = coverage::count(&table, &spec, &loaded);
+            idle = if count.done <= before { idle + 1 } else { 0 };
+        }
+        if helpers == 0 || !self.live(ask.ticket) {
+            return;
+        }
+        let answer = coverage::render(draft, &spec, &table);
+        // The merged answer replaces the draft, in the transcript and in what the model reads next.
+        self.edit(|s| {
+            if let Some(item) = s
+                .items
+                .iter_mut()
+                .rev()
+                .find(|i| i.kind == Kind::Assistant && !i.aside && i.text.contains(draft))
+            {
+                item.aside = true;
+            }
+            if let Some(m) = main
+                .borrow_mut()
+                .messages
+                .iter_mut()
+                .rev()
+                .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+            {
+                m.insert("content".into(), json!(answer));
+            }
+            s.items.push(Item::new(Kind::Assistant, answer.clone()));
             s.status.clear();
         });
     }
@@ -637,10 +849,12 @@ impl<H: ChatHost> Inner<H> {
     /// One reply: the answer, a nudge, or the tool calls it asked for.
     async fn turn(
         &self,
+        convo: &Rc<RefCell<Convo>>,
         reply: wire::Reply,
         cutoffs: &mut u32,
         nudged: &mut bool,
         ticket: u64,
+        helper: bool,
     ) -> Turn {
         let cut = history::cut_off(reply.finish.as_deref());
         let blocks = reply.blocks;
@@ -680,11 +894,12 @@ impl<H: ChatHost> Inner<H> {
             }
             // An empty assistant turn is no history worth keeping.
             if !said.is_empty() || !calls.is_empty() {
-                s.messages.push(message(assistant));
+                convo.borrow_mut().messages.push(message(assistant));
             }
             if !said.is_empty() {
                 let mut item = Item::new(Kind::Assistant, content.clone());
-                item.aside = !calls.is_empty();
+                // A helper's answer is a step on the way: the merged one is the answer.
+                item.aside = !calls.is_empty() || helper;
                 s.items.push(item);
             }
         });
@@ -694,7 +909,7 @@ impl<H: ChatHost> Inner<H> {
                 *cutoffs += 1;
                 if *cutoffs >= history::CUT_LIMIT {
                     self.finish(Item::failure(words::CUT_GIVE_UP));
-                    return Turn::Done;
+                    return Turn::Done(None);
                 }
                 self.edit(|s| {
                     // Half an answer, with more to come: narration.
@@ -704,7 +919,7 @@ impl<H: ChatHost> Inner<H> {
                         last.aside = true;
                     }
                     s.items.push(Item::failure(words::CUT_NOTE));
-                    s.messages.push(message(
+                    convo.borrow_mut().messages.push(message(
                         json!({ "role": "user", "content": words::CUT_NUDGE }),
                     ));
                 });
@@ -712,7 +927,7 @@ impl<H: ChatHost> Inner<H> {
             }
             if said.is_empty() {
                 self.finish(Item::failure(words::EMPTY_REPLY));
-                return Turn::Done;
+                return Turn::Done(None);
             }
             // "Let me do that now:" and then nothing: told once.
             if !*nudged && history::announces(&said) {
@@ -721,14 +936,14 @@ impl<H: ChatHost> Inner<H> {
                     if let Some(last) = s.items.last_mut() {
                         last.aside = true;
                     }
-                    s.messages.push(message(
+                    convo.borrow_mut().messages.push(message(
                         json!({ "role": "user", "content": words::ACT_NUDGE }),
                     ));
                 });
                 return Turn::Again;
             }
             self.edit(|s| s.status.clear());
-            return Turn::Done;
+            return Turn::Done(Some(said));
         }
         if cut {
             *cutoffs += 1;
@@ -750,7 +965,7 @@ impl<H: ChatHost> Inner<H> {
         let mut pictures: Vec<(Vec<u8>, String)> = Vec::new();
         for (call, args) in calls.iter().zip(arguments) {
             if !self.live(ticket) {
-                return Turn::Done;
+                return Turn::Done(None);
             }
             let id = call["id"].as_str().unwrap_or("").to_string();
             let name = call["function"]["name"].as_str().unwrap_or("").to_string();
@@ -768,7 +983,10 @@ impl<H: ChatHost> Inner<H> {
                         step.ok = false;
                         step.title = words::doing(&name, &Map::new());
                         s.items.push(step);
-                        s.messages.push(tool_result(&id, broken.for_model()));
+                        convo
+                            .borrow_mut()
+                            .messages
+                            .push(tool_result(&id, broken.for_model()));
                     });
                     continue;
                 }
@@ -786,7 +1004,7 @@ impl<H: ChatHost> Inner<H> {
             });
             let out = self.host.call(&name, &args).await;
             if !self.live(ticket) {
-                return Turn::Done;
+                return Turn::Done(None);
             }
             // A canvas_apply that returns has still not necessarily done
             // what was asked: every op turned away is an error the user sees.
@@ -827,7 +1045,14 @@ impl<H: ChatHost> Inner<H> {
                     }
                 }
                 let text: String = out.text.chars().take(RESULT_LIMIT).collect();
-                s.messages.push(tool_result(&id, text));
+                let mut c = convo.borrow_mut();
+                c.messages.push(tool_result(&id, text));
+                if !out.is_error {
+                    let pages = coverage::pages_in(&out.text).into_iter();
+                    let named = coverage::pages_args(&args).into_iter();
+                    c.pages
+                        .extend(pages.chain(named).map(|u| coverage::canon(&u)));
+                }
             });
             pictures.extend(out.pictures);
         }
@@ -846,14 +1071,16 @@ impl<H: ChatHost> Inner<H> {
                     "image_url": { "url": format!("data:{mime};base64,{b64}") },
                 }));
             }
-            self.edit(|s| {
-                s.messages
+            self.edit(|_| {
+                convo
+                    .borrow_mut()
+                    .messages
                     .push(message(json!({ "role": "user", "content": parts })))
             });
         }
         if *cutoffs >= history::CUT_LIMIT {
             self.finish(Item::failure(words::CUT_GIVE_UP));
-            return Turn::Done;
+            return Turn::Done(None);
         }
         Turn::Again
     }
@@ -871,8 +1098,8 @@ impl<H: ChatHost> Inner<H> {
 enum Turn {
     /// Ask the model again.
     Again,
-    /// The question is over.
-    Done,
+    /// The conversation is over: its answer in words, if it gave one.
+    Done(Option<String>),
 }
 
 fn tool_result(id: &str, content: String) -> Message {

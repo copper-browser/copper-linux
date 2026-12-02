@@ -140,6 +140,7 @@ pub fn outgoing(
         .cloned()
         .collect();
     local.tabs.extend(back);
+    local.tabs = merge::one_saved_per_address(std::mem::take(&mut local.tabs));
     local.tabs.sort_by(|a, b| a.key.cmp(&b.key));
     if let (Some(folders), Some(was)) = (local.groups.as_mut(), base.groups.as_ref()) {
         let have: HashSet<String> = folders.iter().map(|f| f.id.to_ascii_uppercase()).collect();
@@ -175,10 +176,19 @@ impl Loss {
             .filter(|t| t.pinned)
             .map(|t| merge::site(&t.url))
             .collect();
+        // A copy folded away (merge::one_saved_per_address) takes nothing:
+        // its address is still kept.
+        let still: HashSet<String> = after
+            .tabs
+            .iter()
+            .filter(|t| !t.pinned)
+            .map(merge::address)
+            .collect();
         let mut loss = Loss::default();
         for t in &before.tabs {
             match after_by.get(t.key.as_str()) {
                 None if t.pinned && pinned.contains(&merge::site(&t.url)) => {}
+                None if !t.pinned && t.group.is_none() && still.contains(&merge::address(t)) => {}
                 None => loss.removed += 1,
                 Some(now) if t.group.is_some() && now.group.is_none() => loss.unfiled += 1,
                 Some(_) => {}
@@ -454,5 +464,113 @@ mod tests {
         intents.filed.insert(key(5), upto + 1);
         intents.settle(upto);
         assert_eq!(intents.filed.len(), 1);
+    }
+
+    // Mac `CloudSavedCopiesTests` (Copper#237): a loop reopened a space's
+    // kept tabs as unfiled Saved copies, ~90 of each, keyed `url#2`, `url#3`…
+    // The document heals: an unfiled copy of an address kept in the same
+    // space folds away, with nothing distinct lost and no brake.
+    mod saved_copies {
+        use super::*;
+        use crate::sync::merge::{one_saved_per_address, spaces};
+
+        const CASUAL: &str = "AAAAAAAA-0000-0000-0000-000000000002";
+        const FILED: [&str; 3] = [
+            "https://lightspeed.exowatt.com/",
+            "https://app.rippling.com/dashboard",
+            "http://10.1.10.10/#/",
+        ];
+        const LOOSE: &str = "https://mail.google.com/mail/u/2/#sent";
+
+        fn at(url: &str, n: usize, folder: Option<&str>, pinned: bool) -> KeptTab {
+            let host = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_else(|| url.into());
+            let section = if pinned { "pin" } else { "saved" };
+            let copy = if n == 1 {
+                String::new()
+            } else {
+                format!("#{n}")
+            };
+            KeptTab {
+                key: format!("{}|{section}|{host}|{url}{copy}", SPACE.to_lowercase()),
+                space: SPACE.into(),
+                url: url.into(),
+                title: host,
+                pinned,
+                pin: pinned.then(|| "L".into()),
+                group: folder.map(str::to_string),
+                extra: Default::default(),
+            }
+        }
+
+        /// Three filed tabs, one unfiled, one pin, and the same address
+        /// filed twice in one folder (two tabs, both meant).
+        fn clean() -> SpacesDoc {
+            let mut tabs: Vec<KeptTab> =
+                FILED.iter().map(|u| at(u, 1, Some(APPS), false)).collect();
+            tabs.push(at(LOOSE, 1, None, false));
+            tabs.push(at("https://github.com/", 1, None, true));
+            tabs.push(at("https://whitepapers.exowatt.com/", 1, Some(APPS), false));
+            tabs.push(at("https://whitepapers.exowatt.com/", 2, Some(APPS), false));
+            doc(tabs, vec![folder(APPS, "Exowatt › Apps")])
+        }
+
+        /// After the loop: 90 unfiled copies of each filed tab, and of the unfiled one.
+        fn bloated() -> SpacesDoc {
+            let mut d = clean();
+            for url in FILED.iter().chain([&LOOSE]) {
+                d.tabs.extend((2..=91).map(|n| at(url, n, None, false)));
+            }
+            d.tabs.sort_by(|a, b| a.key.cmp(&b.key));
+            d
+        }
+
+        #[test]
+        fn copies_fold_to_one_and_the_filed_one_wins() {
+            assert_eq!(one_saved_per_address(bloated().tabs), clean().tabs);
+            // Unfiled copies with no filed one: the lowest key stays.
+            let loose =
+                one_saved_per_address(vec![at(LOOSE, 3, None, false), at(LOOSE, 2, None, false)]);
+            assert_eq!(
+                loose.iter().map(|t| t.key.clone()).collect::<Vec<_>>(),
+                [at(LOOSE, 2, None, false).key]
+            );
+            // Another space's tab at the same address is another tab.
+            let mut there = at(LOOSE, 1, None, false);
+            there.space = CASUAL.into();
+            there.key = there
+                .key
+                .replace(&SPACE.to_lowercase(), &CASUAL.to_lowercase());
+            assert_eq!(
+                one_saved_per_address(vec![at(LOOSE, 1, None, false), there]).len(),
+                2
+            );
+        }
+
+        #[test]
+        fn a_bloated_document_heals_in_one_send_without_the_brake() {
+            let (bloated, clean) = (bloated(), clean());
+            // This device still holds every copy: what it sends is the clean set.
+            let out = outgoing(Some(&bloated), bloated.clone(), &SpacesIntents::default());
+            assert_eq!(out, clean);
+            let loss = Loss::between(&bloated, &out);
+            assert_eq!(loss.removed, 0);
+            assert!(!loss.holds_out() && !loss.holds_in());
+            // Its first pull after the fix: the merge drops the copies.
+            assert_eq!(spaces(Some(&bloated), &out, &bloated), clean);
+            // A device that never had the copies, taking the healed document.
+            let mine = outgoing(Some(&bloated), clean.clone(), &SpacesIntents::default());
+            assert_eq!(spaces(Some(&bloated), &mine, &clean), clean);
+        }
+
+        #[test]
+        fn removing_the_last_tab_at_an_address_still_counts() {
+            let clean = clean();
+            let mut gone = clean.clone();
+            gone.tabs.retain(|t| t.url != LOOSE);
+            assert_eq!(Loss::between(&clean, &gone).removed, 1);
+        }
     }
 }

@@ -129,6 +129,10 @@ pub struct ChatConfig {
     pub max_turns: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_context: Option<bool>,
+    /// After an answer of JSON rows, ask again for the rows it is still
+    /// missing (the coverage loop, `Agent.cover`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<bool>,
     /// 2 in files written by current builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
@@ -153,12 +157,17 @@ impl ChatConfig {
     pub fn page_context(&self) -> bool {
         self.page_context.unwrap_or(true)
     }
+    /// Fill in missing rows (default true).
+    pub fn coverage(&self) -> bool {
+        self.coverage.unwrap_or(true)
+    }
     /// Set every field as a current Mac build writes them (`version: 2`).
     pub fn normalize(&mut self) {
         let turns = self.effective_max_turns();
         self.model.get_or_insert_with(String::new);
         self.max_turns = Some(turns);
         self.page_context = Some(self.page_context());
+        self.coverage = Some(self.coverage());
         self.version = Some(2);
     }
 }

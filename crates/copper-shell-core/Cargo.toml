@@ -45,6 +45,10 @@ url.workspace = true
 reqwest.workspace = true
 # Site icons fetched without a page (`shell::marks`): an `.ico` re-encoded as PNG.
 png = "0.17"
+# The agent's coverage loop (`chat::coverage`): fenced JSON templates, and
+# its helper conversations, a few at once.
+regex = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1", features = ["v4"] }
 # The control API's channels (`tokio::sync`), driven from the UI main loop
 # and called from any thread; the cloud's and the passwords' own

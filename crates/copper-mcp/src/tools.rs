@@ -253,6 +253,8 @@ impl<H: Host> Mcp<H> {
             "browser_vault_note",
             "browser_handoff",
             catalogue::CLOUD_HISTORY,
+            // Its own tabs, never the caller's.
+            crate::read::NAME,
         ];
         // A named site's permissions read and write no page (`StateTools.tabless`).
         let tabless =
@@ -292,6 +294,7 @@ impl<H: Host> Mcp<H> {
                 ))]);
             }
             "browser_groups" => return Ok(vec![Content::text(self.groups_tool(args, ctx)?)]),
+            crate::read::NAME => return self.read_tool(args, ctx).await,
             "jev_run" | "jev_step" | "jev_observe" | "jev_extract" => {
                 return self.jev_tool(name, args, ctx).await;
             }
@@ -818,6 +821,43 @@ impl<H: Host> Mcp<H> {
         args: &Map<String, Value>,
     ) -> Result<Vec<Content>, Failure> {
         let ask = ShotArgs::parse(args).map_err(Failure)?;
+        if ask.viewport.is_none() && ask.dark.is_none() {
+            return self.shoot(page, id, &ask, None).await;
+        }
+        // `copper shot --size/--scheme` (Mac Copper#203): the page laid out
+        // at that viewport and seeing that scheme for this picture alone,
+        // then put back as it was, its scroll too.
+        let zoom = page.zoom().max(0.01);
+        let view = ask
+            .viewport
+            .map(|(w, h)| ((w * zoom).round(), (h * zoom).round()));
+        let scrolled = js(page, &copper_pagejs::page::metrics()).await.ok();
+        page.pose(view, ask.dark).await.map_err(Failure)?;
+        if let Some(dark) = ask.dark {
+            // Until the page's media queries say so (a second at most).
+            for _ in 0..50 {
+                if js(page, &copper_pagejs::page::dark()).await.ok() == Some(dark) {
+                    break;
+                }
+                self.host.sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let shot = self.shoot(page, id, &ask, view).await;
+        let _ = page.pose(None, None).await;
+        if let Some(at) = scrolled {
+            let _ = js(page, &copper_pagejs::tab::scroll_to(at.x, at.y)).await;
+        }
+        shot
+    }
+
+    /// [`Self::screenshot`] with the view as it is, or held at `view` (DIPs).
+    async fn shoot(
+        &self,
+        page: &H::Page,
+        id: &TabId,
+        ask: &ShotArgs,
+        view: Option<(f64, f64)>,
+    ) -> Result<Vec<Content>, Failure> {
         let zoom = page.zoom().max(0.01);
         let target = match &ask.subject {
             Subject::Ref(r) => Some(Locator::Ref(r.clone())),
@@ -836,7 +876,7 @@ impl<H: Host> Mcp<H> {
             }
             None => None,
         };
-        let (vw, vh) = page.view_size();
+        let (vw, vh) = view.unwrap_or_else(|| page.view_size());
         let viewport = (vw / zoom, vh / zoom);
         // The page's size and scroll: for an element and anything fullPage.
         let metrics = if element.is_some() || ask.full_page {
@@ -854,7 +894,7 @@ impl<H: Host> Mcp<H> {
             scroll: metrics.map_or((0.0, 0.0), |m| (m.x, m.y)),
         };
         let label = target.as_ref().map(Locator::script).unwrap_or_default();
-        let plan = screenshot::plan(&ask, &geometry, element, &label).map_err(Failure)?;
+        let plan = screenshot::plan(ask, &geometry, element, &label).map_err(Failure)?;
         let first = screenshot::fit(plan.rect.width, plan.rect.height, ask.scale);
         // Secret redaction: a picture can't be scrubbed after it is taken, so
         // what shows a secret Copper filled is masked for the capture.

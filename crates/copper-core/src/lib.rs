@@ -28,6 +28,7 @@
 //! | `claude.json` (0600) | [`intelligence::ClaudeCredential`] | [`intelligence`] |
 //! | `updates.json` | [`updates::UpdatesFile`] | [`updates`] |
 //! | `crashes/crashes.json` | [`crashes::CrashIndex`] | [`crashes`] |
+//! | `air-traffic.json` | [`air_traffic::Book`] | [`air_traffic`] |
 //! | `settings.json` (config dir) | `serde_json::Map` → [`settings::Settings`] | [`settings`] |
 //!
 //! Cloud sync documents (base64 payloads in `cloud-sync.json`):
@@ -40,6 +41,7 @@
 pub mod addons;
 pub mod address;
 pub mod agent;
+pub mod air_traffic;
 mod bang_list;
 pub mod bookmarks;
 pub mod browser;

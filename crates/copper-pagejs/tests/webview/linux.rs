@@ -46,6 +46,7 @@ pub fn main() {
         case!(curtain_style_and_peek),
         case!(curtain_picker),
         case!(reader_mode),
+        case!(read_main_links_and_results),
         case!(tab_plumbing),
         case!(tab_relays),
         case!(canvas_bridge),
@@ -1629,6 +1630,101 @@ async fn reader_mode(h: &H) -> Res {
     );
     h.load("misc.html").await?;
     ensure_eq!(h.run(&tab::reader()).await?, ReaderOutcome::None);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ browser_read
+
+/// Mac `BrowserReadTests` (Copper#231): the main part's text, not the first
+/// of many articles; its links (visible, real, one per address); a results
+/// page's heading links with their blocks, ads left out; and the look.
+async fn read_main_links_and_results(h: &H) -> Res {
+    h.load("misc.html").await?;
+    let words = "word ".repeat(150);
+    let set = |body: String| {
+        format!(
+            "document.title = 'T'; document.body.innerHTML = {}; true",
+            json!(body)
+        )
+    };
+    let text = |v: &serde_json::Value| v["text"].as_str().unwrap_or("").to_string();
+    h.js(&set(format!("<article>card one {words}</article><article>card two {words}</article><main>the main part {words}</main>"))).await?;
+    let got = text(&h.run(&page::read_capture(20_000, true, 0, false)).await?);
+    ensure!(
+        got.starts_with("the main part") && !got.contains("card one"),
+        "{got}"
+    );
+    h.js(&set(format!(
+        "<nav>menu</nav><article>the one article {words}</article><footer>foot</footer>"
+    )))
+    .await?;
+    let got = text(&h.run(&page::read_capture(20_000, true, 0, false)).await?);
+    ensure!(
+        got.starts_with("the one article") && !got.contains("menu"),
+        "{got}"
+    );
+    h.js(&set(format!(
+        "<nav>menu</nav><article>card one {words}</article><article>card two {words}</article>"
+    )))
+    .await?;
+    let got = text(&h.run(&page::read_capture(20_000, true, 0, false)).await?);
+    ensure!(
+        got.contains("menu") && got.contains("card one") && got.contains("card two"),
+        "{got}"
+    );
+
+    h.js(&set(format!(
+        "<nav><a href='https://read.test/menu'>Menu</a></nav><main>Results {words} \
+         <a href='https://site.example/one'>First result</a> <a href='https://site.example/one#top'>First again</a> \
+         <a href='https://site.example/two' style='display:none'>Hidden</a> <a href='javascript:void(0)'>Script</a> \
+         <a href='https://site.example/three'><div>Third</div><div>sub line</div></a></main>"
+    )))
+    .await?;
+    let seen = h.run(&page::read_capture(300, true, 20, false)).await?;
+    let names: Vec<&str> = seen["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l[0].as_str())
+        .collect();
+    ensure_eq!(names, vec!["First result", "Third"]);
+    ensure!(
+        text(&seen).starts_with("Results word") && text(&seen).ends_with(" …"),
+        "{}",
+        text(&seen)
+    );
+
+    h.js(&set("<div class=r><div class=ad>Sponsored<a href='https://ads.example/c'><h3>Buy a widget</h3></a><p>ad words</p></div></div>\
+        <div class=r><h2><a href='https://docs.example/w'>Widget docs</a></h2><div>The widget manual.</div></div>\
+        <div class=r><a href='https://other.example/w'><h3>Other widget</h3></a><span>Second result words.</span></div>".into()))
+    .await?;
+    let results = h.run(&page::read_capture(3000, false, 0, true)).await?;
+    let heads: Vec<&str> = results["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l[0].as_str())
+        .collect();
+    ensure_eq!(heads, vec!["Widget docs", "Other widget"]);
+    ensure!(
+        results["links"][0][2]
+            .as_str()
+            .unwrap_or("")
+            .contains("The widget manual."),
+        "{results}"
+    );
+
+    let look = h.run(&page::read_look()).await?;
+    ensure!(
+        look["state"] == "complete" && look["title"] == "T" && look["html"] == true,
+        "{look}"
+    );
+    // The look marks the document; a capture after it carries the mark.
+    let after = h.run(&page::read_capture(300, true, 0, false)).await?;
+    ensure!(
+        look["doc"].as_str().is_some_and(|d| !d.is_empty()) && after["doc"] == look["doc"],
+        "{look} {after}"
+    );
     Ok(())
 }
 

@@ -341,6 +341,14 @@ impl<P: Platform> Downloads<P> {
         started.is_ok()
     }
 
+    /// Stop the download the engine numbers `engine`, if it has a row yet.
+    /// shortcut: one that has no row yet runs on; queue it if read tabs ever download.
+    pub fn cancel_engine(&self, engine: DownloadId) {
+        if let Some(row) = self.row_of(engine) {
+            self.cancel(row);
+        }
+    }
+
     /// × on a running row: stop it (its partial file goes with it).
     pub fn cancel(&self, row: RowId) {
         let target = self

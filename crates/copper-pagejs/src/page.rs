@@ -287,6 +287,26 @@ pub fn due(ms: f64) -> Call<f64> {
     Call::new(Script::Due, json!({ "ms": ms }))
 }
 
+/// `browser_read`: one look at where the page stands.
+pub fn read_look() -> Call<Value> {
+    Call::new(Script::ReadLook, json!({}))
+}
+
+/// `browser_read`: the page's text (at most `cap` characters; its main part
+/// when `main`), its first `links` links, and (`results`) a results page's
+/// heading links with their blocks.
+pub fn read_capture(cap: usize, main: bool, links: usize, results: bool) -> Call<Value> {
+    Call::new(
+        Script::ReadCapture,
+        json!({ "cap": cap, "main": main, "links": links, "results": results }),
+    )
+}
+
+/// `copper shot --scheme`: whether the page sees `prefers-color-scheme: dark`.
+pub fn dark() -> Call<bool> {
+    Call::new(Script::Dark, json!({}))
+}
+
 /// `browser_find`.
 pub fn find_text(needle: &str) -> Call<String> {
     Call::new(Script::FindText, json!({ "needle": needle }))
