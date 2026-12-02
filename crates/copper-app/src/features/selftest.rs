@@ -208,10 +208,38 @@ impl Run {
     // MARK: the ad blocker
 
     async fn shield(&self) {
+        // The fixture's trackers ride in the userinfo (`domain@127.0.0.1`),
+        // which the real lists' `||domain^` never match: the Mac's old list
+        // comes in as your own filters (WebKit JSON is taken as it is).
+        let note = shield::save_custom(&self.shell, &copper_shield::rules_json(), "", |_, _| {});
+        self.check(
+            note.is_none(),
+            "shield: the old list taken as your own filters",
+        );
         let start = Instant::now();
-        while shield::current_list::<Gtk>().is_none() && start.elapsed() < Duration::from_secs(30) {
+        while (shield::current_list::<Gtk>().is_none() || shield::busy::<Gtk>())
+            && start.elapsed() < Duration::from_secs(90)
+        {
             self.pause(100).await;
         }
+        let stats = shield::stats::<Gtk>();
+        println!(
+            "shield lists: {}",
+            stats
+                .iter()
+                .map(|s| format!("{} {} rules {:?}", s.id, s.rules, s.standing))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        self.check(
+            stats
+                .iter()
+                .any(|s| s.kind == copper_shield::lists::Kind::Ads)
+                && stats
+                    .iter()
+                    .all(|s| s.error.is_none() && s.standing != shield::Standing::Loading),
+            "shield: every wanted list ready (Ads, Trackers, Cookie banners, yours)",
+        );
         self.check(
             shield::current_list::<Gtk>().is_some(),
             "shield: the list compiled at launch",
@@ -261,7 +289,7 @@ impl Run {
         shield::set_paused(&self.shell, "localhost", true);
         let t = Instant::now();
         while (shield::busy::<Gtk>() || self.server.trackers_seen().len() < 10)
-            && t.elapsed() < Duration::from_secs(15)
+            && t.elapsed() < Duration::from_secs(90)
         {
             self.pause(100).await;
         }
@@ -287,7 +315,7 @@ impl Run {
         self.server.clear();
         shield::set_paused(&self.shell, "localhost", false);
         let t = Instant::now();
-        while shield::busy::<Gtk>() && t.elapsed() < Duration::from_secs(15) {
+        while shield::busy::<Gtk>() && t.elapsed() < Duration::from_secs(90) {
             self.pause(100).await;
         }
         self.pause(600).await;

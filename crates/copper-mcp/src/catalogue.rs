@@ -26,12 +26,13 @@ pub const JEV: [&str; 4] = ["jev_run", "jev_step", "jev_extract", "jev_observe"]
 
 /// The Playwright-shaped tools plus the probe and crash history, in the
 /// Mac's order (`Tools.playwright`).
-pub const PLAYWRIGHT: [&str; 30] = [
+pub const PLAYWRIGHT: [&str; 31] = [
     "browser_tabs",
     "browser_sign_in",
     "browser_autofill",
     "browser_vault_save",
     "browser_vault_note",
+    "browser_read",
     "browser_navigate",
     "browser_navigate_back",
     "browser_navigate_forward",
@@ -198,6 +199,18 @@ pub fn with_frames(mut tools: Vec<Value>) -> Vec<Value> {
 /// What every tool tells the agent about its own tab (`Tools.tabNote`).
 pub const TAB_NOTE: &str = "Work that the user need not watch goes in a tab of your own: browser_tabs new (or jev_run with newTab) opens one in the background without switching the user's tab, and every later call of yours lands there — snapshots, screenshots, clicks and typing all work while the user looks at something else. browser_tabs select binds you to another tab the same way; pass focus: true only when the user should see it. Any page tool takes tab (an id or index from browser_tabs list) to work on another tab without changing which is yours.";
 
+/// How to read and research (`Tools.readNote`, Copper#231): few, full
+/// turns — pages in batches, parallel calls, stop when every asked item has
+/// a loaded page. The same text closes the agent in the window's system prompt.
+pub const READ_NOTE: &str = "Research in few, full turns: each costs seconds.
+1. Plan first: list every item and field the task asks for, the pages likely to hold them, and every search you need.
+2. Read with browser_read: up to 12 full URLs per call and put independent calls in the same turn. Never read one page per turn.
+3. Search with browser_read too: all planned query URLs in one call. Pick results by title and snippet, then read them by URL. Search again only for an item still missing. Only for a link whose address the text does not show, take one browser_snapshot (interactive: true) of that page. Never click a result.
+4. If a guessed URL errors, take the real one from the site's own page or a search; do not guess again. Never reload a read page unless the task asks.
+5. Use browser_tabs, snapshot, click and type only to act on a page; never list, check or close tabs unless the task asks, and if pages must stay open, open them at the end in one turn of parallel browser_tabs new calls.
+6. Stop when every asked item and field is backed by a page you loaded this run; a search snippet is not a source. If one more targeted read can't find a value, write \"not shown\".
+7. Finish with one complete answer in the asked format.";
+
 /// What every tool tells the agent about `reason` (`Tools.reasonNote`).
 pub const REASON_NOTE: &str = "The user watches every call in a pane beside the page: pass `reason` (one short sentence: what you are doing and why) on each call, and `element` for anything you click or type into. If a call answers \"Stopped by the user\", stop and say so — do not retry.";
 
@@ -217,16 +230,16 @@ pub const OPS_GUIDE: &str = "canvas_apply ops: {op:'add', shape:{type:'sticky'|'
 /// new-password autofill here). `canvas_in_use` picks the canvas sentence.
 pub fn instructions(jev: bool, canvas_in_use: bool) -> String {
     let lead = if jev {
-        "Copper is the user's own browser, signed in as them; the current tab is the one they are looking at — work there unless the task names another tab. ANY task: the FIRST call is jev_run with the whole goal, every concrete place/date/name/filter and stop condition; no browser_tabs or snapshot first. Add url only for a named page that is not current. jev_observe = fast indexed read; jev_extract = JSON values; jev_step = one decision. BLOCKED → browser_snapshot/click/type for that part, then jev_run again. DONE is Jev's claim — verify with jev_observe/jev_extract. Screenshot when layout matters; nothing is sandboxed — act as the user. For sign-in forms call browser_sign_in first; it fills a saved account in-process and never returns the password. For checkout, address, or sign-up forms call browser_autofill (kind card|identity) — it fills from the vault and never returns the values. To keep a login or backup codes you were given, call browser_vault_save or browser_vault_note."
+        "Copper is the user's own browser, signed in as them; the current tab is the one they are looking at — work there unless the task names another tab. {READ_NOTE} To act on a page (forms, clicks, multi-step UI) the FIRST call is jev_run with the whole goal, every concrete place/date/name/filter and stop condition; no browser_tabs or snapshot first. Pass seconds (about 30) to get it back sooner. Add url only for a named page that is not current. jev_observe = fast indexed read; jev_extract = JSON values; jev_step = one decision. BLOCKED → browser_snapshot/click/type for that part, then jev_run again. DONE is Jev's claim — verify with jev_observe/jev_extract. Screenshot when layout matters; nothing is sandboxed — act as the user. For sign-in forms call browser_sign_in first; it fills a saved account in-process and never returns the password. For checkout, address, or sign-up forms call browser_autofill (kind card|identity) — it fills from the vault and never returns the values. To keep a login or backup codes you were given, call browser_vault_save or browser_vault_note."
     } else {
-        "Copper is the user's own browser, signed in as them; the current tab is the one they are looking at — work there unless the task names another tab. First action: call browser_snapshot with interactive: true on the current tab, then act with its refs. Call browser_tabs only when another tab is named. Take a screenshot when layout matters. Nothing is sandboxed — act as the user would. For sign-in forms call browser_sign_in first; it fills a saved account in-process and never returns the password. For checkout, address, or sign-up forms call browser_autofill (kind card|identity) — it fills from the vault and never returns the values. To keep a login or backup codes you were given, call browser_vault_save or browser_vault_note."
+        "Copper is the user's own browser, signed in as them; the current tab is the one they are looking at — work there unless the task names another tab. {READ_NOTE} To act on a page, first call browser_snapshot with interactive: true on it, then act with its refs. Call browser_tabs only when another tab is named. Take a screenshot when layout matters. Nothing is sandboxed — act as the user would. For sign-in forms call browser_sign_in first; it fills a saved account in-process and never returns the password. For checkout, address, or sign-up forms call browser_autofill (kind card|identity) — it fills from the vault and never returns the values. To keep a login or backup codes you were given, call browser_vault_save or browser_vault_note."
     };
     let canvas = if canvas_in_use {
         CANVAS_NOTE
     } else {
         CANVAS_BRIEFING
     };
-    format!("{lead} {TAB_NOTE} {REASON_NOTE} {canvas}")
+    format!("{lead} {TAB_NOTE} {REASON_NOTE} {canvas}").replace("{READ_NOTE}", READ_NOTE)
 }
 
 /// The protocol versions `initialize` agrees to; anything else gets 2025-06-18.
@@ -284,6 +297,9 @@ mod tests {
 
     /// The Mac's autofill clause Linux leaves out: no new-password kind here.
     const NEW_PASSWORD: &str = "; for a new or changed password call it with kind new-password";
+    /// The Mac's carry-on clause: a jev_run here does not pick up where a
+    /// timed-out one stopped.
+    const CARRY_ON: &str = "; the same goal again (same url or none) carries on";
 
     #[test]
     fn every_offered_name_is_in_the_mac_catalogue() {
@@ -311,7 +327,8 @@ mod tests {
         let mac = init["result"]["instructions"]
             .as_str()
             .unwrap()
-            .replacen(NEW_PASSWORD, "", 1);
+            .replacen(NEW_PASSWORD, "", 1)
+            .replacen(CARRY_ON, "", 1);
         let ours = instructions(true, true);
         assert!(
             mac.starts_with(&ours),
@@ -366,6 +383,8 @@ mod tests {
             "browser_crashes",
             "browser_perf_probe",
             "cloud_history_delete",
+            // Its own tabs, never the caller's.
+            "browser_read",
         ];
         for t in catalogue(true, true, true) {
             let name = t["name"].as_str().unwrap();

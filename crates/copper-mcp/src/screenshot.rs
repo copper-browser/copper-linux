@@ -26,6 +26,8 @@ pub const MAX_SCALE: f64 = 4.0;
 
 pub const ONE_SUBJECT: &str = "give one of ref, selector or region";
 pub const SCALE_RANGE: &str = "scale must be from 1 to 4";
+pub const BAD_VIEWPORT: &str = "viewport needs width and height: CSS pixels from 100 to 8000";
+pub const BAD_SCHEME: &str = "colorScheme must be light or dark";
 pub const NEGATIVE_PADDING: &str = "padding must be 0 or more";
 pub const BAD_REGION: &str = "region needs x, y, width and height: numbers in CSS pixels";
 pub const EMPTY_REGION: &str = "region width and height must be more than 0";
@@ -82,6 +84,12 @@ pub struct ShotArgs {
     /// `filename`, absolute ([`absolute`]); a trailing separator says a
     /// folder.
     pub filename: Option<String>,
+    /// The viewport for this picture alone, in CSS pixels (`copper shot
+    /// --size`); put back after.
+    pub viewport: Option<(f64, f64)>,
+    /// `prefers-color-scheme` for this picture alone: true dark, false light
+    /// (`copper shot --scheme`); put back after.
+    pub dark: Option<bool>,
 }
 
 /// A non-empty string argument.
@@ -136,7 +144,33 @@ impl ShotArgs {
             return Err(SCALE_RANGE.into());
         }
         let filename = text(args, "filename").map(absolute).transpose()?;
+        // The CLI's --size and --scheme: kept out of the listed schema (as
+        // on the Mac, inside the tools/list budget).
+        let viewport = match args.get("viewport").filter(|v| !v.is_null()) {
+            None => None,
+            Some(raw) => {
+                let side = |k: &str| {
+                    raw.get(k)
+                        .and_then(Value::as_f64)
+                        .filter(|n| (100.0..=8000.0).contains(n))
+                };
+                match (side("width"), side("height")) {
+                    (Some(w), Some(h)) => Some((w.round(), h.round())),
+                    _ => return Err(BAD_VIEWPORT.into()),
+                }
+            }
+        };
+        let dark = match args.get("colorScheme").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => match v.as_str() {
+                Some("dark") => Some(true),
+                Some("light") => Some(false),
+                _ => return Err(BAD_SCHEME.into()),
+            },
+        };
         Ok(ShotArgs {
+            viewport,
+            dark,
             jpeg: args.get("type").and_then(Value::as_str) == Some("jpeg"),
             full_page: args.get("fullPage").and_then(Value::as_bool) == Some(true),
             subject,
@@ -692,6 +726,8 @@ mod tests {
                 padding: 0.0,
                 scale: 1.0,
                 filename: None,
+                viewport: None,
+                dark: None,
             }
         );
         let a = parse(json!({"fullPage": true, "type": "jpeg", "ref": "e3"})).unwrap();
@@ -744,6 +780,30 @@ mod tests {
         assert_eq!(framed.unwrap().subject, Subject::Selector("p".into()));
     }
 
+    // Mac `ShotsTests.shotsTakeAViewportAndAColorScheme` (Copper#203).
+    #[test]
+    fn shots_take_a_viewport_and_a_color_scheme() {
+        let a = parse(json!({
+            "viewport": {"width": 390, "height": 844}, "colorScheme": "dark", "fullPage": true
+        }))
+        .unwrap();
+        assert_eq!(a.viewport, Some((390.0, 844.0)));
+        assert!(a.dark == Some(true) && a.full_page);
+        assert_eq!(
+            parse(json!({"colorScheme": "light"})).unwrap().dark,
+            Some(false)
+        );
+        let none = parse(json!({})).unwrap();
+        assert!(none.viewport.is_none() && none.dark.is_none());
+        let err = |v| parse(v).unwrap_err();
+        assert_eq!(
+            err(json!({"viewport": {"width": 50, "height": 844}})),
+            BAD_VIEWPORT
+        );
+        assert_eq!(err(json!({"viewport": {"width": 390}})), BAD_VIEWPORT);
+        assert_eq!(err(json!({"colorScheme": "sepia"})), BAD_SCHEME);
+    }
+
     #[test]
     fn subjects_in_words() {
         let r = ViewRect::new(100.0, 100.0, 200.0, 100.0);
@@ -781,6 +841,8 @@ mod tests {
             padding,
             scale: 1.0,
             filename: None,
+            viewport: None,
+            dark: None,
         }
     }
 

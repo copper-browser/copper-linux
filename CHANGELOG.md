@@ -35,6 +35,26 @@ release dates.
   the engine keeps such a world (WebView2); on Linux they stay in the page's
   world, as WebKitGTK forgets a named world between calls
   (copper-browser/Copper#181).
+- **browser_read: many pages, or a web search, in one agent call.** 1–12
+  addresses open at once in background tabs of their own, each read once it
+  has really loaded (its own document, complete, titled, quiet a moment); the
+  answer is each page's status, final address, title, and its text with its
+  main part's links, or the values asked for (`want`). `search` runs 1–4
+  queries on DuckDuckGo's no-script results and reads their top results; a
+  blocked or empty results page runs again on Bing. Read tabs open no
+  windows, cancel downloads and are not on the reopen list. The MCP
+  instructions and the agent's own prompt now carry the research guide, and
+  jev_run says it is for acting on a page, never for reading (it takes
+  `seconds`); Jev's labels no longer name a select by its options
+  (copper-browser/Copper#231).
+- **The agent fills in missing rows.** When a question asks for rows of JSON
+  and the answer leaves some without a value or a page it read, the agent in
+  the window asks again for just those, ten rows to a helper, three helpers
+  at once, and merges what they find. Settings › Agents › Fill in missing
+  rows (`coverage` in `chat.json`, on by default) (copper-browser/Copper#231).
+- **`copper shot --size WxH --scheme light|dark`** lays the page out at that
+  viewport, or in that colour scheme, for one picture, then puts it back (on
+  Windows; the Linux engine says it can't yet) (copper-browser/Copper#203).
 - **Air Traffic Control's rules, shared.** copper-core `air_traffic` reads and
   writes `air-traffic.json` in the Mac's format (rules from an app or any,
   for any site, a host and its subdomains, a path under it or a `*`
@@ -89,9 +109,65 @@ release dates.
   parameter keeps its order and spelling. copper-core `clean_links` also
   makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
   `tab::selection` reads the selected text (copper-browser/Copper#215).
+- **Sidebar on the right, an interface size and a page frame** (shared
+  settings `sidebar.right`, synced; `interface.size` small / standard /
+  large at 0.875 / 1 / 1.15; `page.frame` none / thin / standard at 0, 3,
+  7 points), and the column's width kept between 176 and 440
+  (copper-browser/Copper#228).
+- **Your own keys for every command** (`shortcuts`: command id → key, or
+  none): the shared table checks a key needs Ctrl or Alt, isn't the
+  system's or a fixed one, and asks before taking another command's;
+  Reset puts one back, Reset All every one (copper-browser/Copper#224).
+- **Split view holds three panes, side by side or stacked**, each its share
+  of the room, kept on the tabs (`split` and `pane` in the session, as the
+  Mac writes them) and restored in the same order, orientation and sizes;
+  drop zones at the page's edges; Alt-click a link for a new pane; flip,
+  stack, even out or separate the panes (copper-browser/Copper#214).
+- **Each profile keeps its own history and passwords.** A place visited in
+  a profile's tab is listed only in that profile's windows (Shared's are
+  everyone's; `profiles` in `history.json`, as the Mac's); Copper Cloud is
+  sent Shared's places only; a password saved in a profile's tab goes in
+  its own drawer of the keyring (`Copper · <profile>`) and is filled only
+  there and in Shared's (copper-browser/Copper#225).
+- **Task Manager**: every loaded tab's process, memory and CPU since the
+  last look, heaviest first, with Sleep (by the idle sweep's rules, saying
+  why a tab stays awake) and End Process (copper-browser/Copper#227).
+- **Real block lists.** The ad blocker now carries the Mac's lists:
+  EasyList and uBlock filters (Ads), EasyPrivacy and uBlock privacy
+  (Trackers), EasyList Cookie, uBlock and AdGuard cookie notices (Cookie
+  banners) and a regional list for each language you read, each compiled
+  once per version and then only looked up. Settings › Privacy › Blocking
+  switches each kind (`shield.ads`, `shield.trackers`, `shield.cookies`,
+  `shield.regional`) and takes your own filters: `||host^`, a host or
+  hosts-file line, `##selector`, `site.com##selector`, or a filter list's
+  address fetched again once a day (`shield.custom.rules`,
+  `shield.custom.url`). Element hiding is held to documents. As on the Mac
+  (copper-browser/Copper#211, #238).
+- **Move in from Firefox, Zen, Opera, Helium and Comet.** Firefox and Zen
+  bring bookmarks and history (`places.sqlite`) and open tabs from the
+  session file (Firefox windows, pins and tab groups; Zen spaces, Essentials
+  and pinned tabs); Opera, Helium and Comet move in like the other Chromium
+  browsers. Arc's Air Traffic Control rules and archived tabs are read
+  (copper-import `arc`) but stay in Arc for now: there is no Air Traffic
+  Control here yet (copper-browser/Copper#212, #218).
+- **An anonymous daily ping.** At most once a UTC day,
+  `copper.exowatt.com/ping` hears the version, the system and the
+  processor, with first-of-the-week/month flags; nothing else is kept but
+  the day of the last ping (`ping.last`). Settings › Privacy › Usage turns
+  it off (`ping`); never from a test world or a debug build
+  (copper-browser/Copper#222).
 
 ### Fixed
 
+- **History search finds words in any order**, and then letters in order
+  ("ghpr"), as the command bar does (copper-browser/Copper#204).
+- **Big pins doze only when memory is short.** A pinned page over 300 MB left
+  two hours sleeps only within ten minutes of the system saying memory is
+  short, never on the clock alone, and one left long loads at launch (one
+  asleep at quit stays asleep) (copper-browser/Copper#238).
+- **Copper Cloud folds unfiled copies of a Saved tab.** An unfiled Saved tab
+  at the same address as one kept in that space goes on apply, merge and
+  send, and folding them is no loss for the brake (copper-browser/Copper#237).
 - **Update checks compare every part of a version**, so four-part versions
   like `1.0.20261125.130` order correctly (copper-browser/Copper#223).
 

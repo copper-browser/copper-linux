@@ -221,6 +221,20 @@ pub trait Page: Clone + 'static {
     fn waiting(&self) -> bool {
         false
     }
+    /// For one picture: the page laid out at `view` (DIPs) and seeing
+    /// `prefers-color-scheme` dark or light; `(None, None)` puts it back
+    /// (`PageView::pose`).
+    fn pose(
+        &self,
+        view: Option<(f64, f64)>,
+        dark: Option<bool>,
+    ) -> impl Future<Output = Result<(), String>> {
+        std::future::ready(if view.is_none() && dark.is_none() {
+            Ok(())
+        } else {
+            Err("this build can't lay a page out at another size or colour scheme".to_string())
+        })
+    }
 }
 
 /// The browser, as the agent tools drive it. See the module docs for
@@ -250,6 +264,13 @@ pub trait Host: 'static {
     /// Open `url` in a private tab (nothing kept: no cookies, no history),
     /// behind the user's tab (`jev_run` `newTab` + `private`).
     fn open_private_tab(&self, url: &str) -> TabId;
+
+    /// Open `url` in a read tab (`browser_read`): behind the user's, at the
+    /// end of the row; where the app can, it starts no download, opens no
+    /// window and is not on the reopen list once closed (Mac `readOnly`).
+    fn open_read_tab(&self, url: &str) -> TabId {
+        self.open_tab(url, false)
+    }
 
     /// Put a tab in front of the user, on purpose (`AgentTabs.show`).
     fn show_tab(&self, id: &TabId);
@@ -693,6 +714,15 @@ impl<P: copper_engine::PageView + 'static> Page for EnginePage<P> {
 
     fn print_pdf(&self, path: &std::path::Path) -> impl Future<Output = Result<(), String>> {
         let future = self.page.print_pdf(path);
+        async move { future.await.map_err(engine_error) }
+    }
+
+    fn pose(
+        &self,
+        view: Option<(f64, f64)>,
+        dark: Option<bool>,
+    ) -> impl Future<Output = Result<(), String>> {
+        let future = self.page.pose(view, dark);
         async move { future.await.map_err(engine_error) }
     }
 

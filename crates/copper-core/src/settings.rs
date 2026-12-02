@@ -26,6 +26,21 @@ pub mod keys {
     pub const MANNER: &str = "manner";
     /// Column width in points.
     pub const SIDEBAR_WIDTH: &str = "sidebar.width";
+    /// The column down the right edge instead of the left. Default false;
+    /// synced (Mac `Preferences.sideRight`, copper-browser/Copper#228).
+    pub const SIDEBAR_RIGHT: &str = "sidebar.right";
+    /// `small` | `standard` | `large`: how big the chrome is drawn
+    /// ([`super::InterfaceSize`]). Default `standard`.
+    pub const INTERFACE_SIZE: &str = "interface.size";
+    /// `none` | `thin` | `standard`: the margin round the page
+    /// ([`super::PageFrameSize`]). Default `standard`.
+    pub const PAGE_FRAME: &str = "page.frame";
+    /// Your own keys for commands: an object of command id (the Mac's
+    /// `MenuCommand` ids, `newTab`) → the key (`Ctrl+Shift+T` here, `⇧⌘T`
+    /// on the Mac), or `""` for none. Only what differs from the defaults
+    /// is written (Mac `Fork/Shortcuts.swift`, copper-browser/Copper#224).
+    /// Not synced: each platform writes its own keys.
+    pub const SHORTCUTS: &str = "shortcuts";
     /// Retired: tabs always wear the site's own icon (a globe until it
     /// lands), as on the Mac (copper-browser/Copper#181). A stored value is
     /// not read, but the key still marks an install older than `welcomed`.
@@ -57,6 +72,18 @@ pub mod keys {
     pub const SHIELD: &str = "shield";
     /// Hosts the ad blocker is off for, sorted.
     pub const SHIELD_PAUSED: &str = "shield.paused";
+    /// `shield.<kind>`: one kind of block list on (`ads`, `trackers`,
+    /// `cookies`, `regional`, `custom`). Default true (Mac
+    /// `ShieldLists.isOn`).
+    pub const SHIELD_KIND_PREFIX: &str = "shield.";
+    /// Your own filters, as typed (Mac `ShieldLists.rulesKey`).
+    pub const SHIELD_CUSTOM_RULES: &str = "shield.custom.rules";
+    /// Your own filter list's address (Mac `ShieldLists.urlKey`).
+    pub const SHIELD_CUSTOM_URL: &str = "shield.custom.url";
+    /// The anonymous daily ping. Default true (Mac `Preferences.pings`).
+    pub const PING: &str = "ping";
+    /// `yyyy-MM-dd` (UTC) of the last ping the server took.
+    pub const PING_LAST: &str = "ping.last";
     /// Passkeys (not on Linux v1).
     pub const PASSKEYS: &str = "passkeys";
     /// Download folder path.
@@ -105,9 +132,10 @@ pub mod keys {
 }
 
 /// The keys the cloud `settings` document may carry (`CloudSettingsKeys.allowed`).
-pub const CLOUD_SETTINGS_KEYS: [&str; 8] = [
+pub const CLOUD_SETTINGS_KEYS: [&str; 9] = [
     keys::LOOK,
     keys::SIDEBAR,
+    keys::SIDEBAR_RIGHT,
     keys::TABS_SWITCHING,
     keys::TABS_SLEEP,
     keys::SPACES_SWIPE,
@@ -143,6 +171,86 @@ pub enum ArchiveAfter {
     Never,
 }
 
+/// Settings › General › Interface size (Mac `InterfaceSize`): the column's
+/// rows, titles and marks and the tab strip, drawn smaller or larger. Pages
+/// keep their own zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InterfaceSize {
+    Small,
+    #[default]
+    Standard,
+    Large,
+}
+
+impl InterfaceSize {
+    pub const ALL: [InterfaceSize; 3] = [Self::Small, Self::Standard, Self::Large];
+
+    /// The chrome's scale: a 14 pt title is 12.25, 14 or 16.1.
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Small => 0.875,
+            Self::Standard => 1.0,
+            Self::Large => 1.15,
+        }
+    }
+
+    /// The word Settings shows.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Standard => "Default",
+            Self::Large => "Large",
+        }
+    }
+}
+
+/// Settings › General › Page frame (Mac `PageFrameSize`): how much of the
+/// space's ground shows round the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageFrameSize {
+    /// Edge to edge, square corners.
+    Off,
+    Thin,
+    #[default]
+    Standard,
+}
+
+impl PageFrameSize {
+    pub const ALL: [PageFrameSize; 3] = [Self::Off, Self::Thin, Self::Standard];
+
+    /// The margin round the page, in points: 0, 3 or 7.
+    pub fn margin(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Thin => 3.0,
+            Self::Standard => 7.0,
+        }
+    }
+
+    /// The page card's corner: 0, 8 or 11.
+    pub fn corner(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Thin => 8.0,
+            Self::Standard => 11.0,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Off => "None",
+            Self::Thin => "Thin",
+            Self::Standard => "Default",
+        }
+    }
+}
+
+/// The column's width: 232 points unless dragged, kept within 176…440
+/// (Mac `Metrics.side`, `sideMin`, `sideMax`).
+pub const SIDEBAR_WIDTH_DEFAULT: f64 = 232.0;
+pub const SIDEBAR_WIDTH_MIN: f64 = 176.0;
+pub const SIDEBAR_WIDTH_MAX: f64 = 440.0;
+
 /// Where the tabs are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TabsPosition {
@@ -170,6 +278,8 @@ macro_rules! string_enum {
 string_enum!(Look { Light = "light", Dark = "dark", System = "system" });
 string_enum!(TabSwitching { Row = "row", Recent = "recent" });
 string_enum!(ArchiveAfter { H12 = "h12", H24 = "h24", H48 = "h48", Never = "never" });
+string_enum!(InterfaceSize { Small = "small", Standard = "standard", Large = "large" });
+string_enum!(PageFrameSize { Off = "none", Thin = "thin", Standard = "standard" });
 
 impl ArchiveAfter {
     /// The window in hours; `None` for never (`Sections.Archive.hours`).
@@ -285,6 +395,66 @@ impl Settings {
         self.set(keys::SIDEBAR_WIDTH, w);
     }
 
+    /// The column's width, the default or the dragged one, kept in
+    /// bounds (`Preferences.sideWidth`).
+    pub fn sidebar_width_or_default(&self) -> f64 {
+        self.sidebar_width()
+            .filter(|w| w.is_finite())
+            .unwrap_or(SIDEBAR_WIDTH_DEFAULT)
+            .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX)
+    }
+
+    /// The column down the right edge (default false).
+    pub fn sidebar_right(&self) -> bool {
+        self.bool_or(keys::SIDEBAR_RIGHT, false)
+    }
+    pub fn set_sidebar_right(&mut self, on: bool) {
+        self.set(keys::SIDEBAR_RIGHT, on);
+    }
+
+    /// How big the chrome is drawn (default `standard`).
+    pub fn interface_size(&self) -> InterfaceSize {
+        self.string(keys::INTERFACE_SIZE)
+            .and_then(InterfaceSize::parse)
+            .unwrap_or_default()
+    }
+    pub fn set_interface_size(&mut self, v: InterfaceSize) {
+        self.set(keys::INTERFACE_SIZE, v.as_str());
+    }
+
+    /// The margin round the page (default `standard`).
+    pub fn page_frame(&self) -> PageFrameSize {
+        self.string(keys::PAGE_FRAME)
+            .and_then(PageFrameSize::parse)
+            .unwrap_or_default()
+    }
+    pub fn set_page_frame(&mut self, v: PageFrameSize) {
+        self.set(keys::PAGE_FRAME, v.as_str());
+    }
+
+    /// Your own command keys ([`keys::SHORTCUTS`]): id → key or `""`.
+    pub fn shortcuts(&self) -> BTreeMap<String, String> {
+        match self.values.get(keys::SHORTCUTS) {
+            Some(Value::Object(m)) => m
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect(),
+            _ => BTreeMap::new(),
+        }
+    }
+    /// Keep them; none at all removes the key (`Shortcuts.keep`).
+    pub fn set_shortcuts(&mut self, overrides: &BTreeMap<String, String>) {
+        if overrides.is_empty() {
+            self.remove(keys::SHORTCUTS);
+        } else {
+            let m: Map<String, Value> = overrides
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
+                .collect();
+            self.set(keys::SHORTCUTS, Value::Object(m));
+        }
+    }
+
     pub fn tab_switching(&self) -> TabSwitching {
         self.string(keys::TABS_SWITCHING)
             .and_then(TabSwitching::parse)
@@ -388,6 +558,33 @@ impl Settings {
         hosts.dedup();
         self.set(keys::SHIELD_PAUSED, Value::from(hosts));
     }
+    /// One kind of block list (`ads`, `trackers`, `cookies`, `regional`,
+    /// `custom`) on, as `shield.<kind>` keeps it (default on).
+    pub fn shield_kind(&self, kind: &str) -> bool {
+        self.bool_or(&format!("{}{kind}", keys::SHIELD_KIND_PREFIX), true)
+    }
+    pub fn set_shield_kind(&mut self, kind: &str, on: bool) {
+        self.set(&format!("{}{kind}", keys::SHIELD_KIND_PREFIX), on);
+    }
+    /// Your own filters, as typed (empty when none).
+    pub fn shield_custom_rules(&self) -> &str {
+        self.string(keys::SHIELD_CUSTOM_RULES).unwrap_or_default()
+    }
+    /// Your own filter list's address, trimmed (empty when none).
+    pub fn shield_custom_url(&self) -> &str {
+        self.string(keys::SHIELD_CUSTOM_URL)
+            .unwrap_or_default()
+            .trim()
+    }
+
+    /// The anonymous daily ping (default on).
+    pub fn pings(&self) -> bool {
+        self.bool_or(keys::PING, true)
+    }
+    pub fn set_pings(&mut self, on: bool) {
+        self.set(keys::PING, on);
+    }
+
     /// Whether the shield applies to `host`.
     pub fn shield_active_on(&self, host: &str) -> bool {
         self.shield() && !self.shield_paused_on(host)
@@ -490,6 +687,7 @@ impl Settings {
             keys::SIDEBAR.into(),
             (self.tabs_position() == TabsPosition::Left).to_string(),
         );
+        out.insert(keys::SIDEBAR_RIGHT.into(), self.sidebar_right().to_string());
         out.insert(
             keys::TABS_SWITCHING.into(),
             self.tab_switching().as_str().into(),
@@ -515,9 +713,11 @@ impl Settings {
     pub fn apply_cloud_values(&mut self, values: &BTreeMap<String, String>) {
         for (k, v) in filter_cloud_values(values) {
             match k.as_str() {
-                keys::SIDEBAR | keys::TABS_SLEEP | keys::SHIELD | keys::AUTOCORRECT => {
-                    self.set(&k, v == "true")
-                }
+                keys::SIDEBAR
+                | keys::SIDEBAR_RIGHT
+                | keys::TABS_SLEEP
+                | keys::SHIELD
+                | keys::AUTOCORRECT => self.set(&k, v == "true"),
                 _ => self.set(&k, v),
             }
         }
@@ -563,6 +763,15 @@ mod tests {
         assert!(!s.shield_active_on("a.test"));
         s.set_shield_paused("a.test", false);
         assert!(s.shield_active_on("a.test"));
+        assert!(s.shield_kind("cookies") && s.pings());
+        s.set_shield_kind("cookies", false);
+        s.set_pings(false);
+        assert_eq!(s.get("shield.cookies"), Some(&Value::Bool(false)));
+        assert_eq!(s.get("ping"), Some(&Value::Bool(false)));
+        assert!(!s.shield_kind("cookies") && s.shield_kind("ads") && !s.pings());
+        s.set(keys::SHIELD_CUSTOM_URL, " https://x.test/list.txt ");
+        assert_eq!(s.shield_custom_url(), "https://x.test/list.txt");
+        assert_eq!(s.shield_custom_rules(), "");
         assert_eq!(s.search_engine().id, "google");
         let mut cloud = BTreeMap::new();
         cloud.insert("look".to_string(), "dark".to_string());
@@ -655,5 +864,67 @@ mod tests {
         assert!(!s.cloud_values().contains_key("glyph"));
         s.apply_cloud_values(&m(&[("glyph", "icons")]));
         assert_eq!(s.string(keys::GLYPH), Some("letters"));
+    }
+
+    /// Mac copper-browser/Copper#228: sidebar on the right syncs; interface
+    /// size and page frame keep the Mac's words, scales and margins.
+    #[test]
+    fn layout_settings() {
+        let mut s = Settings::default();
+        assert!(!s.sidebar_right());
+        assert_eq!(s.interface_size(), InterfaceSize::Standard);
+        assert_eq!(s.page_frame(), PageFrameSize::Standard);
+        assert_eq!(s.sidebar_width_or_default(), 232.0);
+        s.set_sidebar_width(1000.0);
+        assert_eq!(s.sidebar_width_or_default(), 440.0);
+        s.set_sidebar_width(10.0);
+        assert_eq!(s.sidebar_width_or_default(), 176.0);
+        s.set_sidebar_right(true);
+        assert_eq!(s.get(keys::SIDEBAR_RIGHT), Some(&Value::Bool(true)));
+        assert_eq!(s.cloud_values()["sidebar.right"], "true");
+        let mut other = Settings::default();
+        other.apply_cloud_values(&s.cloud_values());
+        assert!(other.sidebar_right());
+        s.set_interface_size(InterfaceSize::Large);
+        assert_eq!(s.string(keys::INTERFACE_SIZE), Some("large"));
+        s.set_page_frame(PageFrameSize::Off);
+        assert_eq!(s.string(keys::PAGE_FRAME), Some("none"));
+        assert_eq!(s.page_frame(), PageFrameSize::Off);
+        s.set(keys::PAGE_FRAME, "weird");
+        assert_eq!(s.page_frame(), PageFrameSize::Standard);
+        assert_eq!(
+            InterfaceSize::ALL.map(InterfaceSize::scale),
+            [0.875, 1.0, 1.15]
+        );
+        assert_eq!(
+            PageFrameSize::ALL.map(|f| (f.margin(), f.corner())),
+            [(0.0, 0.0), (3.0, 8.0), (7.0, 11.0)]
+        );
+        assert_eq!(
+            InterfaceSize::ALL.map(InterfaceSize::title),
+            ["Small", "Default", "Large"]
+        );
+        assert_eq!(
+            PageFrameSize::ALL.map(PageFrameSize::title),
+            ["None", "Thin", "Default"]
+        );
+        // Neither size nor frame syncs (Mac `CloudSettingsKeys`).
+        assert!(!s.cloud_values().contains_key(keys::INTERFACE_SIZE));
+        assert!(!s.cloud_values().contains_key(keys::PAGE_FRAME));
+    }
+
+    #[test]
+    fn shortcuts_are_kept_as_an_object_and_none_removes_the_key() {
+        let mut s = Settings::default();
+        assert!(s.shortcuts().is_empty());
+        let mut keys_ = BTreeMap::new();
+        keys_.insert("duplicateTab".to_string(), "Ctrl+Alt+U".to_string());
+        keys_.insert("closeTab".to_string(), String::new());
+        s.set_shortcuts(&keys_);
+        assert_eq!(s.shortcuts(), keys_);
+        assert!(s.get(keys::SHORTCUTS).is_some_and(Value::is_object));
+        s.set_shortcuts(&BTreeMap::new());
+        assert!(s.get(keys::SHORTCUTS).is_none());
+        assert!(!s.cloud_values().contains_key(keys::SHORTCUTS));
     }
 }

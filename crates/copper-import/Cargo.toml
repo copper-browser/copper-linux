@@ -1,6 +1,6 @@
 [package]
 name = "copper-import"
-description = "Moving in from Chromium-family browsers (Chrome, Edge, Brave, Vivaldi, Chromium, Arc) on Linux and Windows, and passwords CSV import."
+description = "Moving in from other browsers (the Chromium family, Arc, Firefox, Zen) on Linux and Windows, and passwords CSV import."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,8 @@ aes = "0.8"
 cbc = "0.1"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha1 = "0.10"
+# Firefox's mozLz4 session files: one raw LZ4 block, decoded with bounds checks.
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-decode", "checked-decode"] }
 
 [dev-dependencies]
 tokio = { workspace = true }

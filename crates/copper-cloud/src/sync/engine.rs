@@ -1733,6 +1733,13 @@ impl SyncEngine {
     /// Make this device's spaces the merged document's: spaces added, edited,
     /// ordered, and those gone removed; kept tabs opened (asleep) or closed.
     fn apply_spaces(&self, doc: &SpacesDoc, base: Option<&SpacesDoc>) {
+        // Unfiled Saved copies of one address fold to one (Copper#237); the
+        // copies open here close below, as gone from the document.
+        let folded = SpacesDoc {
+            tabs: merge::one_saved_per_address(merge::one_pin_per_site(doc.tabs.clone())),
+            ..doc.clone()
+        };
+        let doc = &folded;
         let browser = &self.inner.browser;
         let wanted: HashSet<String> = doc
             .spaces

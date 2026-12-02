@@ -56,6 +56,7 @@ pub mod history;
 pub mod ids;
 pub mod intelligence;
 pub mod json;
+pub mod ping;
 pub mod platform;
 pub mod saver;
 pub mod search;

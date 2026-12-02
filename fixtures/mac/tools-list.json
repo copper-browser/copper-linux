@@ -809,6 +809,44 @@
         "name": "browser_press_key"
       },
       {
+        "description": "Read 1-12 pages, or search the web, in one call; prefer it to navigate/evaluate page by page. Each loads fully in a background tab. Per page: final URL, title, status, and the want values or text + links.",
+        "inputSchema": {
+          "properties": {
+            "max_chars": {
+              "description": "Text per page; default 3000",
+              "type": "number"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "search": {
+              "description": "1-4 web searches (words, not URLs), all at once: each lists its top results (title, URL, snippet) and reads its first `top` pages",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "top": {
+              "description": "Results read per search, 0-6; default 3",
+              "type": "number"
+            },
+            "urls": {
+              "description": "1-12 full URLs",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "want": {
+              "description": "Values to pull per page (JSON); omit for text",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "browser_read"
+      },
+      {
         "description": "Resize the browser window",
         "inputSchema": {
           "properties": {
@@ -1664,11 +1702,10 @@
         "name": "jev_observe"
       },
       {
-        "description": "FAST PATH. One plain-English goal; Copper drives your tab (else the user's) until DONE or BLOCKED. Returns the trace, page and elements. Verify DONE yourself.",
+        "description": "Act on one page: fill and send a form, set a control or filter, multi-step UI; drives your tab (else the user's) until DONE, BLOCKED or time is up. Not to read, search or collect facts (browser_read: many pages a call; search and filters often work as URL parameters) nor to find a link (browser_snapshot interactive): Jev reports only the page it ends on, and each decision is costly. Goal: short, exact values, when to stop; pass seconds ~30 and maxSteps. Verify DONE.",
         "inputSchema": {
           "properties": {
             "elements": {
-              "description": "Default true",
               "type": "boolean"
             },
             "focus": {
@@ -1676,11 +1713,10 @@
               "type": "boolean"
             },
             "goal": {
-              "description": "Everything to achieve, with concrete values and when to stop",
+              "description": "This page's actions, exact values, when to stop",
               "type": "string"
             },
             "json": {
-              "description": "JSON, not the text report",
               "type": "boolean"
             },
             "maxSteps": {
@@ -1688,7 +1724,6 @@
               "type": "number"
             },
             "model": {
-              "description": "jev-latest, jev-preview, jev-1.14.0",
               "type": "string"
             },
             "newTab": {
@@ -1699,8 +1734,11 @@
               "description": "With newTab: private, nothing kept",
               "type": "boolean"
             },
+            "seconds": {
+              "description": "Default 180; ~30 returns sooner",
+              "type": "number"
+            },
             "strategy": {
-              "description": "Comma-separated: classic, fast, literal, burst, lean, paste, watch, turbo, verify, submit, llm[=model]; default this computer's Fast mode",
               "type": "string"
             },
             "tab": {

@@ -349,11 +349,15 @@ impl<U: FormsUi> Forms<U> {
             snap.op_unlocked(),
             snap.op_save_vault.is_some(),
         );
+        // The tab's profile: its passwords are its own (and Shared's).
+        let profile = shell.browser().profile_of(tab);
         let v = self.vault.clone();
         let host = sent.host.clone();
-        let known = rt::run(async move { v.known_users(target, &host).await })
-            .await
-            .unwrap_or_default();
+        let known = rt::run_in(profile.clone(), async move {
+            v.known_users(target, &host).await
+        })
+        .await
+        .unwrap_or_default();
         if target == Source::Keychain && !self.vault.snapshot().keyring_ready() {
             tracing::info!("no Secret Service: not offering to save");
             return;
@@ -371,9 +375,11 @@ impl<U: FormsUi> Forms<U> {
             Decision::Compare => {
                 let v = self.vault.clone();
                 let (host, user) = (sent.host.clone(), sent.user.clone());
-                let kept = rt::run(async move { v.kept(target, &host, &user).await })
-                    .await
-                    .unwrap_or(Err(()));
+                let kept = rt::run_in(profile.clone(), async move {
+                    v.kept(target, &host, &user).await
+                })
+                .await
+                .unwrap_or(Err(()));
                 let current = match &kept {
                     Ok(p) => Ok(p.as_deref()),
                     Err(()) => Err(()),
@@ -388,7 +394,7 @@ impl<U: FormsUi> Forms<U> {
                             origin: None,
                         }
                         .credential();
-                        rt::run(async move { v.touch(&c).await }).await;
+                        rt::run_in(profile, async move { v.touch(&c).await }).await;
                         return;
                     }
                     Outcome::OfferUpdate => true,
@@ -504,6 +510,7 @@ impl<U: FormsUi> Forms<U> {
         };
         let origin = page_url.as_deref().and_then(site_origin);
         let signed = self.with_tab(tab, |t| t.signed_with.clone()).flatten();
+        let profile = shell.browser().profile_of(tab);
         let v = self.vault.clone();
         let weak = Rc::downgrade(self);
         let tab = tab.clone();
@@ -532,7 +539,7 @@ impl<U: FormsUi> Forms<U> {
             }
             let h = host.clone();
             let o = origin.clone();
-            let all = rt::run(async move { v.candidates(&h, o.as_deref()).await })
+            let all = rt::run_in(profile, async move { v.candidates(&h, o.as_deref()).await })
                 .await
                 .unwrap_or_default();
             let Some(f) = weak.upgrade() else { return };
@@ -649,6 +656,7 @@ impl<U: FormsUi> Forms<U> {
         let Some((shell, slot)) = self.page_of(tab) else {
             return;
         };
+        let profile = shell.browser().profile_of(tab);
         let v = self.vault.clone();
         let weak = Rc::downgrade(self);
         let tab = tab.clone();
@@ -669,7 +677,7 @@ impl<U: FormsUi> Forms<U> {
             let id = row.credential.id.clone();
             let code = row.kind == RowKind::Code;
             let o = origin.clone();
-            let got = rt::run(async move {
+            let got = rt::run_in(profile.clone(), async move {
                 if code {
                     v.totp_at(&id, Some(&o)).await
                 } else {
@@ -741,7 +749,7 @@ impl<U: FormsUi> Forms<U> {
                 }
             });
             let v = f.vault.clone();
-            rt::run(async move { v.touch(&c).await }).await;
+            rt::run_in(profile, async move { v.touch(&c).await }).await;
         });
     }
 
@@ -836,12 +844,13 @@ impl<U: FormsUi> Forms<U> {
         };
         let origin = page_url.as_deref().and_then(site_origin);
         let o = origin.clone();
+        let profile = shell.browser().profile_of(tab);
         let v = self.vault.clone();
         let weak = Rc::downgrade(self);
         let tab = tab.clone();
         Loop::<U>::spawn_local(async move {
             let id = picked.id.clone();
-            let code = rt::run(async move {
+            let code = rt::run_in(profile, async move {
                 let here = v.candidates(&host, origin.as_deref()).await;
                 here.iter().find(|c| c.id == id && c.has_totp)?;
                 v.totp_at(&id, origin.as_deref()).await.ok()

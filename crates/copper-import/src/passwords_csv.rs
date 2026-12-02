@@ -447,7 +447,23 @@ pub fn export_hint(kind: BrowserKind) -> ExportHint {
             page: "vivaldi://password-manager/settings",
             steps: CHROMIUM_STEPS,
         },
-        BrowserKind::Chrome | BrowserKind::Chromium | BrowserKind::Arc => ExportHint {
+        BrowserKind::Opera => ExportHint {
+            page: "opera://settings/passwords",
+            steps: "Open this page in Opera, choose ⋮ › Export passwords, then pick the file here",
+        },
+        BrowserKind::Firefox => ExportHint {
+            page: "about:logins",
+            steps: "Open this page in Firefox, choose ⋯ › Export passwords, then pick the file here",
+        },
+        BrowserKind::Zen => ExportHint {
+            page: "about:logins",
+            steps: "Open this page in Zen, choose ⋯ › Export passwords, then pick the file here",
+        },
+        BrowserKind::Chrome
+        | BrowserKind::Chromium
+        | BrowserKind::Helium
+        | BrowserKind::Comet
+        | BrowserKind::Arc => ExportHint {
             page: "chrome://password-manager/settings",
             steps: CHROMIUM_STEPS,
         },
@@ -464,9 +480,10 @@ pub enum PasswordsVia {
     Export(ExportHint),
 }
 
-/// Linux reads the profile; every other system goes through the export.
+/// Linux reads a Chromium profile; Firefox and Zen, and every other
+/// system, go through the export.
 pub fn passwords_via(browser: &Browser) -> PasswordsVia {
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && !browser.kind.gecko() {
         PasswordsVia::Profile
     } else {
         PasswordsVia::Export(export_hint(browser.kind))
@@ -650,10 +667,15 @@ mod tests {
             BrowserKind::Brave,
             BrowserKind::Edge,
             BrowserKind::Vivaldi,
+            BrowserKind::Opera,
+            BrowserKind::Helium,
+            BrowserKind::Comet,
             BrowserKind::Arc,
+            BrowserKind::Firefox,
+            BrowserKind::Zen,
         ] {
             let hint = export_hint(kind);
-            assert!(hint.page.contains("://"));
+            assert!(hint.page.contains(':'));
             assert!(!hint.steps.is_empty());
         }
         assert_eq!(

@@ -160,12 +160,17 @@ pub async fn sign_in<U: FormsUi>(
         return Err("what must be password or otp".into());
     }
     let vault = super::vault().ok_or("passwords are not available in this build")?;
+    // The tab's profile: an agent fills only what that profile keeps.
+    let profile = shell.browser().profile_of(&tab);
     let v = vault.clone();
     let h = host.clone();
     let o = origin.clone();
-    let all = rt::run(async move { v.candidates(&h, Some(&o)).await })
-        .await
-        .unwrap_or_default();
+    let all = rt::run_in(
+        profile.clone(),
+        async move { v.candidates(&h, Some(&o)).await },
+    )
+    .await
+    .unwrap_or_default();
     let wider: Vec<&Credential> = all.iter().filter(|c| agent_allowed(&shell, c)).collect();
     // Only a login saved for this page's exact address (scheme, host and port).
     let permitted: Vec<Credential> = wider
@@ -253,10 +258,13 @@ pub async fn sign_in<U: FormsUi>(
         let v = vault.clone();
         let id = credential.id.clone();
         let o = origin.clone();
-        let secret = rt::run(async move { v.secret_at(&id, Some(&o)).await })
-            .await
-            .unwrap_or_else(|| Err("the vault did not answer".into()))
-            .map_err(|e| locked_hint(&credential, e))?;
+        let secret = rt::run_in(
+            profile.clone(),
+            async move { v.secret_at(&id, Some(&o)).await },
+        )
+        .await
+        .unwrap_or_else(|| Err("the vault did not answer".into()))
+        .map_err(|e| locked_hint(&credential, e))?;
         // Secret redaction: remembered before the fill (an echo the page makes
         // the moment it lands is scrubbed), and put only into a real, shown
         // password box beside this account, only while it stays there.
@@ -276,7 +284,7 @@ pub async fn sign_in<U: FormsUi>(
         let submitted = wants_submit && submit(&page, &origin, false).await;
         let v = vault.clone();
         let c = credential.clone();
-        rt::run(async move { v.touch(&c).await }).await;
+        rt::run_in(profile, async move { v.touch(&c).await }).await;
         if let Some(f) = super::get::<U>() {
             f.signed_in_with(&tab, &credential);
         }
@@ -302,7 +310,7 @@ pub async fn sign_in<U: FormsUi>(
     let v = vault.clone();
     let id = credential.id.clone();
     let o = origin.clone();
-    let code = rt::run(async move { v.totp_at(&id, Some(&o)).await })
+    let code = rt::run_in(profile, async move { v.totp_at(&id, Some(&o)).await })
         .await
         .unwrap_or_else(|| Err("the vault did not answer".into()))
         .map_err(|e| locked_hint(&credential, e))?;
@@ -342,7 +350,8 @@ pub async fn jev_extras<P: Platform>(shell: Shell<P>, tab: TabId) -> Extras {
     if has(copper_pagejs::forms::has_password()).await {
         let v = vault.clone();
         let o = origin.clone();
-        let all = rt::run(async move { v.candidates(&host, Some(&o)).await })
+        let profile = shell.browser().profile_of(&tab);
+        let all = rt::run_in(profile, async move { v.candidates(&host, Some(&o)).await })
             .await
             .unwrap_or_default();
         out.sign_in = all

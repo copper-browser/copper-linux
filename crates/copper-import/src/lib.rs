@@ -1,5 +1,5 @@
-//! Moving in from a Chromium-family browser — Chrome, Edge, Brave, Vivaldi,
-//! Chromium, Arc — on Linux and Windows (PLAN T-016 backend; macOS:
+//! Moving in from another browser — Chrome, Edge, Brave, Vivaldi, Chromium,
+//! Opera, Helium, Comet, Arc, Firefox, Zen — on Linux and Windows (PLAN T-016 backend; macOS:
 //! `Import.swift`, `Fork/Flow/*`, `PasswordCSV.swift`).
 //!
 //! Every file is copied before it is read: the browser it belongs to is
@@ -15,14 +15,20 @@
 //! - [`bookmarks`] — `Bookmarks` / `AccountBookmarks` → [`copper_core::bookmarks::Bookmark`].
 //! - [`history`] — `History` (SQLite) → places for [`copper_core::history::History::take`].
 //! - [`tabs`] — `Sessions/Session_*` (SNSS) → spaces of open tabs.
+//! - [`firefox`] — Firefox and Zen: `profiles.ini`, mozLz4 session files,
+//!   `places.sqlite` (read through the same [`bookmarks`], [`history`] and
+//!   [`tabs`] entry points).
+//! - [`arc`] — Arc's Air Traffic Control rules and archived tabs.
 //! - [`passwords`] — Linux only: `Login Data`, v10 (`peanuts`) and v11
 //!   (Secret Service key) decryption.
 //! - [`passwords_csv`] — every system: the CSV a browser or password
 //!   manager exports, and (Windows) where each browser's export is.
 
+pub mod arc;
 pub mod bookmarks;
 mod browsers;
 mod copy;
+pub mod firefox;
 pub mod history;
 mod login;
 #[cfg(target_os = "linux")]

@@ -1,5 +1,6 @@
-//! Where the Chromium-family browsers keep their user data, on Linux and on
-//! Windows (macOS: `Import.swift` `Source.known`).
+//! Where the other browsers keep their user data, on Linux and on Windows
+//! (macOS: `Import.swift` `Source.known`, `FlowFirefox.known`): the
+//! Chromium family, Arc, and Firefox and Zen (Copper#212).
 //!
 //! Both layouts are plain path arithmetic over a base folder, so either can
 //! be exercised against a fixture tree on any host; [`Layout::host`] picks
@@ -39,7 +40,21 @@ pub enum BrowserKind {
     Brave,
     Edge,
     Vivaldi,
+    Opera,
+    Helium,
+    Comet,
     Arc,
+    /// Gecko: its own files, read by [`crate::firefox`].
+    Firefox,
+    Zen,
+}
+
+impl BrowserKind {
+    /// Firefox or Zen: `profiles.ini` and `places.sqlite`, no Chromium
+    /// profile and no keyring key.
+    pub const fn gecko(self) -> bool {
+        matches!(self, BrowserKind::Firefox | BrowserKind::Zen)
+    }
 }
 
 /// One Chromium-family browser's user-data root.
@@ -63,7 +78,7 @@ pub struct Browser {
 
 /// Linux: name, kind, folder under `~/.config`, Secret Service application
 /// and key label. Edge keeps its key under Chromium's own item on Linux.
-const LINUX: [(&str, BrowserKind, &str, &str, &str); 4] = [
+const LINUX: [(&str, BrowserKind, &str, &str, &str); 6] = [
     (
         "Chrome",
         BrowserKind::Chrome,
@@ -92,12 +107,27 @@ const LINUX: [(&str, BrowserKind, &str, &str, &str); 4] = [
         "chromium",
         "Chromium Safe Storage",
     ),
+    // Its profile is the folder itself (no `Default`).
+    (
+        "Opera",
+        BrowserKind::Opera,
+        "opera",
+        "opera",
+        "Opera Safe Storage",
+    ),
+    (
+        "Helium",
+        BrowserKind::Helium,
+        "net.imput.helium",
+        "helium",
+        "Helium Storage Key",
+    ),
 ];
 
 /// Windows: name, kind and the path components of the user-data root under
 /// `%LOCALAPPDATA%`. Arc is found separately (its folder carries a package
 /// suffix).
-const WINDOWS: [(&str, BrowserKind, &[&str]); 5] = [
+const WINDOWS: [(&str, BrowserKind, &[&str]); 7] = [
     (
         "Chrome",
         BrowserKind::Chrome,
@@ -119,6 +149,29 @@ const WINDOWS: [(&str, BrowserKind, &[&str]); 5] = [
         BrowserKind::Chromium,
         &["Chromium", "User Data"],
     ),
+    (
+        "Helium",
+        BrowserKind::Helium,
+        &["imput", "Helium", "User Data"],
+    ),
+    (
+        "Comet",
+        BrowserKind::Comet,
+        &["Perplexity", "Comet", "User Data"],
+    ),
+];
+
+/// Windows: the roots under `%APPDATA%` (roaming). Opera's profile is the
+/// folder itself (no `Default`); Firefox and Zen list theirs in
+/// `profiles.ini`.
+const WINDOWS_ROAMING: [(&str, BrowserKind, &[&str]); 3] = [
+    (
+        "Opera",
+        BrowserKind::Opera,
+        &["Opera Software", "Opera Stable"],
+    ),
+    ("Firefox", BrowserKind::Firefox, &["Mozilla", "Firefox"]),
+    ("Zen", BrowserKind::Zen, &["zen"]),
 ];
 
 /// The prefix of Arc's MSIX package folder under `%LOCALAPPDATA%\Packages`
@@ -137,25 +190,51 @@ impl Browser {
     /// which is listed only when its package folder is there.
     pub fn known_in(layout: Layout, base: &Path) -> Vec<Browser> {
         match layout {
-            Layout::Linux => LINUX
-                .into_iter()
-                .map(|(name, kind, folder, app, label)| Browser {
-                    name: name.into(),
-                    kind,
-                    root: base.join(folder),
-                    application: app.into(),
-                    storage_label: label.into(),
-                })
-                .collect(),
+            Layout::Linux => {
+                let mut out: Vec<Browser> = LINUX
+                    .into_iter()
+                    .map(|(name, kind, folder, app, label)| Browser {
+                        name: name.into(),
+                        kind,
+                        root: base.join(folder),
+                        application: app.into(),
+                        storage_label: label.into(),
+                    })
+                    .collect();
+                // shortcut: home is the folder above `~/.config`; wrong only
+                // under a moved XDG_CONFIG_HOME. Flatpak and Snap installs
+                // aren't looked for.
+                let home = base.parent().unwrap_or(base);
+                // Firefox 147+ starts new profiles under XDG; older ones stay.
+                let xdg = base.join("mozilla").join("firefox");
+                let firefox = if xdg.join("profiles.ini").is_file() {
+                    xdg
+                } else {
+                    home.join(".mozilla").join("firefox")
+                };
+                out.extend([
+                    browser_at("Firefox", BrowserKind::Firefox, &firefox, &[]),
+                    browser_at("Zen", BrowserKind::Zen, &home.join(".zen"), &[]),
+                ]);
+                out
+            }
             Layout::Windows => {
                 let mut out: Vec<Browser> = WINDOWS
                     .into_iter()
-                    .map(|(name, kind, parts)| windows_browser(name, kind, base, parts))
+                    .map(|(name, kind, parts)| browser_at(name, kind, base, parts))
                     .collect();
                 out.extend(arc_roots(base).into_iter().take(1).map(|root| Browser {
                     root,
-                    ..windows_browser("Arc", BrowserKind::Arc, base, &[])
+                    ..browser_at("Arc", BrowserKind::Arc, base, &[])
                 }));
+                // shortcut: %APPDATA% is taken as `Roaming` beside
+                // %LOCALAPPDATA% (Windows' default); a redirected one isn't found.
+                let roaming = base.with_file_name("Roaming");
+                out.extend(
+                    WINDOWS_ROAMING
+                        .into_iter()
+                        .map(|(name, kind, parts)| browser_at(name, kind, &roaming, parts)),
+                );
                 out
             }
         }
@@ -172,7 +251,7 @@ impl Browser {
     }
 }
 
-fn windows_browser(name: &str, kind: BrowserKind, base: &Path, parts: &[&str]) -> Browser {
+fn browser_at(name: &str, kind: BrowserKind, base: &Path, parts: &[&str]) -> Browser {
     Browser {
         name: name.into(),
         kind,
@@ -241,24 +320,71 @@ mod tests {
         let base = Path::new("/home/u/.config");
         let known = Browser::known_in(Layout::Linux, base);
         let names: Vec<&str> = known.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, ["Chrome", "Chromium", "Brave", "Edge"]);
+        assert_eq!(
+            names,
+            [
+                "Chrome", "Chromium", "Brave", "Edge", "Opera", "Helium", "Firefox", "Zen"
+            ]
+        );
         assert_eq!(known[0].root, base.join("google-chrome"));
         assert_eq!(known[0].application, "chrome");
         assert_eq!(known[0].storage_label, "Chrome Safe Storage");
         assert_eq!(known[3].root, base.join("microsoft-edge"));
         assert_eq!(known[3].application, "chromium");
+        assert_eq!(known[4].root, base.join("opera"));
+        assert_eq!(known[5].root, base.join("net.imput.helium"));
+        assert_eq!(known[6].root, Path::new("/home/u/.mozilla/firefox"));
+        assert_eq!(known[7].root, Path::new("/home/u/.zen"));
+        assert!(known[6].kind.gecko() && known[6].application.is_empty());
     }
 
     #[test]
     fn windows_roots_without_arc() {
-        let base = std::env::temp_dir().join(format!("import-win-roots-{}", std::process::id()));
+        let base = std::env::temp_dir()
+            .join(format!("import-win-roots-{}", std::process::id()))
+            .join("Local");
         let known = Browser::known_in(Layout::Windows, &base);
         let names: Vec<&str> = known.iter().map(|b| b.name.as_str()).collect();
-        assert_eq!(names, ["Chrome", "Edge", "Brave", "Vivaldi", "Chromium"]);
+        assert_eq!(
+            names,
+            [
+                "Chrome", "Edge", "Brave", "Vivaldi", "Chromium", "Helium", "Comet", "Opera",
+                "Firefox", "Zen"
+            ]
+        );
         assert_eq!(
             known[1].root,
             base.join("Microsoft").join("Edge").join("User Data")
         );
+        let roaming = base.with_file_name("Roaming");
+        assert_eq!(
+            known[7].root,
+            roaming.join("Opera Software").join("Opera Stable")
+        );
+        assert_eq!(known[8].root, roaming.join("Mozilla").join("Firefox"));
+        assert_eq!(known[9].root, roaming.join("zen"));
         assert!(known.iter().all(|b| b.application.is_empty()));
+    }
+
+    #[test]
+    fn operas_root_is_its_profile() {
+        let base = std::env::temp_dir()
+            .join(format!("import-opera-{}", std::process::id()))
+            .join("Local");
+        let opera = base
+            .with_file_name("Roaming")
+            .join("Opera Software")
+            .join("Opera Stable");
+        std::fs::create_dir_all(opera.join("Sessions")).unwrap();
+        std::fs::write(opera.join("Preferences"), "{}").unwrap();
+        let found = detect_in(Layout::Windows, &base);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, BrowserKind::Opera);
+        assert_eq!(found[0].profiles(), [""]);
+        assert_eq!(
+            found[0].profile_dirs()[0].join("Bookmarks"),
+            opera.join("Bookmarks")
+        );
+        let _ = std::fs::remove_dir_all(base.parent().unwrap());
     }
 }

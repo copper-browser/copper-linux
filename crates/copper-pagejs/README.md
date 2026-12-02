@@ -164,6 +164,9 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 | `page/element.js` | `Element` | `Fork/MCP/Tools.swift:744` `Tools.evaluate` (`browser_evaluate`'s wrapper) | call | page |  |
 | `page/console_early.js` | `ConsoleEarly` | `Fork/MCP/Page.swift:138` `Page.helper` (its console capture) + `Page.consoleShim`'s short timers | user script: start, main frame | page |  |
 | `page/due.js` | `Due` | `Fork/MCP/Tools.swift:1036` `Tools.late` | call | page |  |
+| `page/read_look.js` | `ReadLook` | `Fork/MCP/Read.swift:685` `Tools.Read.look` | call | page |  |
+| `page/read_capture.js` | `ReadCapture` | `Fork/MCP/Read.swift:708` `Tools.Read.capture` | call | page |  |
+| `page/dark.js` | `Dark` | `Fork/MCP/Page.swift:267` `Page.screenshot` | call | page |  |
 | `jev/fast.js` | `JevFast` | `Fork/MCP/Ultrafast.swift:634` `Ultrafast.script` | installer | `CopperAgent` |  |
 | `jev/observe.js` | `JevObserve` | `Fork/MCP/Ultrafast.swift:365` `Ultrafast.observe` | call | `CopperAgent` | `jev/fast.js` |
 | `jev/observe_for.js` | `JevObserveFor` | `Fork/MCP/Ultrafast.swift:1218` `Ultrafast.observe` | call | `CopperAgent` | `jev/fast.js` |

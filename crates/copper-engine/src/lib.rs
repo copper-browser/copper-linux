@@ -427,6 +427,21 @@ pub trait PageView: Clone + 'static {
     fn weight(&self) -> LocalFuture<Option<Weight>> {
         Box::pin(std::future::ready(None))
     }
+
+    /// For one picture (`copper shot --size WxH --scheme light|dark`, Mac
+    /// Copper#203): lay the page out at `view` (DIPs: CSS pixels times the
+    /// zoom) and make it see `prefers-color-scheme` dark (`Some(true)`) or
+    /// light, until called again with `(None, None)`, which puts it back.
+    /// Default: an engine that can't (asking for nothing is fine).
+    fn pose(&self, view: Option<(f64, f64)>, dark: Option<bool>) -> LocalFuture<Result<()>> {
+        Box::pin(std::future::ready(if view.is_none() && dark.is_none() {
+            Ok(())
+        } else {
+            Err(EngineError::Other(
+                "this build can't lay a page out at another size or colour scheme".into(),
+            ))
+        }))
+    }
 }
 
 /// A page's web process and what it holds ([`PageView::weight`]).

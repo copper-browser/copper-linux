@@ -2950,7 +2950,9 @@ impl<H: Host> Mcp<H> {
                 self.state.borrow_mut().sessions.remove(&tab_id);
                 let cap = arg_f64(args, "maxSteps")
                     .map_or(MAX_STEPS, |n| (n.max(0.0) as usize).min(MAX_STEPS));
-                let deadline = Instant::now() + Duration::from_secs(180);
+                // `seconds` (Mac Copper#231): ~30 gets it back sooner; at most 180.
+                let seconds = arg_f64(args, "seconds").map_or(180.0, |s| s.clamp(1.0, 180.0));
+                let deadline = Instant::now() + Duration::from_secs_f64(seconds);
                 while !session.finished()
                     && session.history.len() < cap
                     && Instant::now() < deadline

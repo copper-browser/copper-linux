@@ -74,12 +74,14 @@ pub const USAGE: &str = "Usage: copper [--json] [--launch] [--tab ID] <command> 
   text                                      read page text
   find TEXT                                 find matching page elements
   shot [PATH] [--full] [--jpeg] [--ref REF | --selector CSS [--frame F] | --region X,Y,W,H]
-       [--padding N] [--scale N | --hd]
+       [--padding N] [--scale N | --hd] [--size WxH] [--scheme light|dark]
                                             save a screenshot (default /tmp/copper-<time>.png): the viewport,
                                             the whole page (--full), one element or a region in CSS px (the
                                             page's with --full), with --padding px round it. --scale 1-4
                                             draws it again at that many pixels per CSS px (--hd = 2);
-                                            a folder PATH gets copper-YYYYMMDD-HHMMSS.png in it
+                                            a folder PATH gets copper-YYYYMMDD-HHMMSS.png in it.
+                                            --size 390x844 lays the page out at that viewport (CSS px) and
+                                            --scheme dark|light sets prefers-color-scheme, for this shot only
   eval 'JS'                                 evaluate JavaScript
   click REF | --selector CSS                click an element
   type REF TEXT [--submit]                  type into an element
@@ -967,7 +969,7 @@ pub fn make_request(command: &str, args: &[String]) -> Result<Spec, Early> {
 }
 
 /// `copper shot`'s options, for its help line and its usage errors.
-const SHOT_USAGE: &str = "[PATH] [--full] [--jpeg] [--ref REF | --selector CSS [--frame F] | --region X,Y,W,H] [--padding N] [--scale N | --hd]";
+const SHOT_USAGE: &str = "[PATH] [--full] [--jpeg] [--ref REF | --selector CSS [--frame F] | --region X,Y,W,H] [--padding N] [--scale N | --hd] [--size WxH] [--scheme light|dark]";
 
 /// A screenshot's path as the shell meant it (`CLI.shotPath`): `~`
 /// expanded, a relative one made absolute against the working folder, a
@@ -1045,6 +1047,31 @@ fn shot(args: &[String]) -> Result<Spec, Early> {
                     "region".into(),
                     json!({ "x": x, "y": y, "width": width, "height": height }),
                 );
+            }
+            "--size" => {
+                let sides: Option<Vec<f64>> = rest.next().map(|v| {
+                    v.to_lowercase()
+                        .split('x')
+                        .map(|n| n.trim().parse::<f64>().unwrap_or(f64::NAN))
+                        .collect()
+                });
+                let Some(&[width, height]) = sides
+                    .as_deref()
+                    .and_then(|n| <&[f64; 2]>::try_from(n).ok())
+                    .filter(|[w, h]| w.is_finite() && h.is_finite())
+                else {
+                    return wrong("shot --size needs WxH in CSS pixels (390x844)");
+                };
+                arguments.insert(
+                    "viewport".into(),
+                    json!({ "width": width, "height": height }),
+                );
+            }
+            "--scheme" => {
+                let Some(value) = rest.next().filter(|v| *v == "light" || *v == "dark") else {
+                    return wrong("shot --scheme needs light or dark");
+                };
+                arguments.insert("colorScheme".into(), json!(value));
             }
             "--padding" | "--scale" => {
                 let Some(n) = rest
@@ -1849,6 +1876,17 @@ mod tests {
         );
         let p = parse(&s(&["shot", f, "--ref", "e3"]), false).unwrap();
         assert_eq!(args_of(&p)["ref"], "e3");
+        // Mac Copper#203: --size and --scheme, for this shot only.
+        let p = parse(
+            &s(&["shot", f, "--size", "390x844", "--scheme", "dark"]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            args_of(&p)["viewport"],
+            json!({"width": 390.0, "height": 844.0})
+        );
+        assert_eq!(args_of(&p)["colorScheme"], "dark");
         // A folder goes as it is (Copper names its file); a relative path
         // is made absolute, a trailing separator kept.
         let d = dir.path().to_str().unwrap();
@@ -1915,6 +1953,18 @@ mod tests {
                 "region width and height must be more than 0",
             ),
             (&["shot", "--selector"][..], "shot --selector needs a value"),
+            (
+                &["shot", "--size", "390"][..],
+                "shot --size needs WxH in CSS pixels (390x844)",
+            ),
+            (
+                &["shot", "--size", "50x844"][..],
+                "viewport needs width and height: CSS pixels from 100 to 8000",
+            ),
+            (
+                &["shot", "--scheme", "sepia"][..],
+                "shot --scheme needs light or dark",
+            ),
             (
                 &["shot", "--wide"][..],
                 "shot takes one optional PATH and these options",

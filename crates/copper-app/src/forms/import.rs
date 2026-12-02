@@ -171,7 +171,12 @@ pub async fn run(shell: &Shell, choice: &Choice, progress: impl Fn(&str, f64)) -
         done += 1.0;
     }
 
-    if choice.passwords {
+    if choice.passwords && choice.browser.kind.gecko() {
+        // Firefox's own store (key4.db) isn't read: its export is the way in.
+        sum.problems.push(format!(
+            "{name}'s passwords: export them from about:logins, then choose the file in Settings › Passwords › From a CSV file"
+        ));
+    } else if choice.passwords {
         progress(&format!("Reading {name}'s passwords…"), done / steps);
         let browser = choice.browser.clone();
         let dirs = choice.dirs();
