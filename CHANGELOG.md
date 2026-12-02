@@ -5,6 +5,19 @@ release dates.
 
 ## Unreleased
 
+### Added
+
+- **Chrome extensions, shared half (for Copper for Windows).** A Chrome Web
+  Store link or id is fetched from the store's update address, its CRX3 (or
+  legacy CRX2) checked — the key must hash to the id asked for and sign the
+  zip — unpacked into `Extensions/<id>`, and listed in
+  `Extensions/installed.json` in the Mac's format; a folder with a
+  manifest.json is copied in as `local-…`. Each unpacked copy carries a
+  manifest `key` so it runs under the store's id. Manifest names, popups,
+  options pages and the Mac's "It will be able to" words are read here.
+  WebKitGTK has no WebExtensions, so Linux shows none (Mac `Crx.swift`,
+  `Extensions.swift`, "Chrome extensions, on WebKit").
+
 ## 0.7.0 — 2026-11-24
 
 Caught up with the Mac: Tidy, a morning page, pin lights, heavy pages and big pins sleep, a dozen new agent tools, safer agent sign-ins and a faster, surer Jev.
