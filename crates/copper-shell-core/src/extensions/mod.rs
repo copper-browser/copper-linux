@@ -28,15 +28,6 @@ use std::path::{Path, PathBuf};
 
 pub use crx::Refused;
 
-/// The engine's own content-filter extensions are named this way
-/// (WebView2's `dnr::EXTENSION_NAME_PREFIX`); never listed as the person's.
-pub const INTERNAL_PREFIX: &str = "Copper filter: ";
-
-/// An extension of Copper's own, not one the person installed.
-pub fn is_internal(name: &str) -> bool {
-    name.starts_with(INTERNAL_PREFIX)
-}
-
 /// One installed extension, as Settings lists it (the Mac's `Installed`,
 /// field for field, so the file reads the same).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,9 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn internal_filters_and_store_pages_are_told_apart() {
-        assert!(is_internal("Copper filter: shield"));
-        assert!(!is_internal("uBlock Origin"));
+    fn store_pages_and_page_urls() {
         assert!(is_store_page(
             "https://chromewebstore.google.com/detail/x/cjpalhdlnbpafiamejdnhcphjbkeiagm"
         ));
