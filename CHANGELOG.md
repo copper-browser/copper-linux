@@ -58,8 +58,8 @@ release dates.
   session file (Firefox windows, pins and tab groups; Zen spaces, Essentials
   and pinned tabs); Opera, Helium and Comet move in like the other Chromium
   browsers. Arc's Air Traffic Control rules and archived tabs are read
-  (copper-import `arc`); Copper for Linux has no Air Traffic Control yet, so
-  they stay in Arc (copper-browser/Copper#212, #218).
+  (copper-import `arc`) but stay in Arc for now: there is no Air Traffic
+  Control here yet (copper-browser/Copper#212, #218).
 - **An anonymous daily ping.** At most once a UTC day,
   `copper.exowatt.com/ping` hears the version, the system and the
   processor, with first-of-the-week/month flags; nothing else is kept but
