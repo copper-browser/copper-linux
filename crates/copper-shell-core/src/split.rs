@@ -285,6 +285,74 @@ pub fn join(
     Ok(())
 }
 
+/// What an Alt-click on a link says when the split can't take it.
+pub const LINK_FULL: &str = "Opened in a new tab — a split holds three panes";
+pub const LINK_BEHIND: &str = "Opened in the background";
+
+/// An Alt-click on a link in `source`'s page opened it in `tab`: a new pane
+/// beside the one it was clicked in (`Split.openLink`). `Err`: it stays a
+/// tab in the background, and why.
+pub fn open_link(b: &mut Browser, source: &TabId, tab: &TabId) -> Result<(), &'static str> {
+    if let Some(l) = shown(b)
+        && let Some(at) = l.tabs.iter().position(|t| t == source)
+    {
+        if l.tabs.len() >= MOST {
+            return Err(LINK_FULL);
+        }
+        return join(b, source, tab, at + 1);
+    }
+    if b.active_id().as_ref() == Some(source) {
+        free(b, source);
+        return open(b, source, tab, Edge::Trailing);
+    }
+    Err(LINK_BEHIND)
+}
+
+/// The message handler an Alt-click on a link posts its address to, in
+/// Copper's own world of the page (never the page's).
+pub const ALT_CLICK: &str = "copperSplit";
+
+/// The world the Alt-click listener runs in.
+pub fn alt_click_world() -> copper_engine::World {
+    copper_engine::World::isolated("copper-split")
+}
+
+/// Alt+click on a link (Mac ⌥-click): the address goes to Copper instead
+/// of the page, to open beside it. Windows' Chromium would save the link.
+pub fn alt_click_script() -> copper_engine::UserScript {
+    let source = format!(
+        "(() => {{ if (window.__copperSplit) return; window.__copperSplit = true; \
+         addEventListener('click', (e) => {{ \
+           if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; \
+           const a = e.target && e.target.closest ? e.target.closest('a[href]') : null; \
+           if (!a || !/^https?:/i.test(a.href)) return; \
+           e.preventDefault(); e.stopImmediatePropagation(); \
+           window.webkit.messageHandlers.{ALT_CLICK}.postMessage(a.href); \
+         }}, true); }})();"
+    );
+    copper_engine::UserScript {
+        source,
+        injection_time: copper_engine::InjectionTime::DocumentStart,
+        frames: copper_engine::Frames::TopOnly,
+        world: alt_click_world(),
+        allow_list: Vec::new(),
+        block_list: Vec::new(),
+    }
+}
+
+/// Listen for Alt-clicks on links in `page`.
+pub fn dress<V: copper_engine::PageView>(page: &V) {
+    page.add_message_handler(ALT_CLICK, &alt_click_world());
+    page.add_user_script(&alt_click_script());
+}
+
+/// The address an Alt-click message carries: a web page's only.
+pub fn alt_clicked(body: &serde_json::Value) -> Option<String> {
+    let text = body.as_str()?;
+    let url = url::Url::parse(text).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+}
+
 /// Ctrl+Shift+D: a split on the stage closes; else the active tab splits
 /// with the tab after it in the row (or before it, at the end).
 pub fn toggle(b: &mut Browser) -> Result<(), &'static str> {
@@ -820,6 +888,38 @@ mod tests {
             None,
             "its partner left: a split of one"
         );
+    }
+
+    #[test]
+    fn an_alt_click_opens_a_pane_beside_the_page_it_was_in() {
+        let (mut b, ids) = browser(5);
+        let active = b.active_id().unwrap();
+        // Alone: a split with the new tab after it.
+        assert_eq!(open_link(&mut b, &active, &ids[1]), Ok(()));
+        assert_eq!(
+            shown(&b).unwrap().tabs,
+            vec![active.clone(), ids[1].clone()]
+        );
+        // In a split: one more pane right after the one clicked in.
+        assert_eq!(open_link(&mut b, &active, &ids[2]), Ok(()));
+        assert_eq!(
+            shown(&b).unwrap().tabs,
+            vec![active.clone(), ids[2].clone(), ids[1].clone()]
+        );
+        // Full: a tab in the background.
+        assert_eq!(open_link(&mut b, &active, &ids[3]), Err(LINK_FULL));
+        assert_eq!(layout_of(&b, &ids[3]), None);
+        // Not the page in front: the background.
+        assert_eq!(open_link(&mut b, &ids[4], &ids[3]), Err(LINK_BEHIND));
+        assert_eq!(
+            alt_clicked(&serde_json::json!("https://a.example/x")).as_deref(),
+            Some("https://a.example/x")
+        );
+        assert_eq!(alt_clicked(&serde_json::json!("javascript:alert(1)")), None);
+        assert_eq!(alt_clicked(&serde_json::json!(5)), None);
+        let script = alt_click_script();
+        assert!(script.source.contains("messageHandlers.copperSplit"));
+        assert_eq!(script.world, alt_click_world());
     }
 
     #[test]

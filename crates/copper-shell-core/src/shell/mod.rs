@@ -1371,6 +1371,22 @@ impl<P: Platform> Shell<P> {
         crate::split::shown(&self.browser())
     }
 
+    /// An Alt-click on a link in `source`'s page: the address in a new
+    /// tab, as a pane beside it when the split can take it
+    /// ([`crate::split::open_link`]).
+    pub fn split_link(&self, source: &TabId, url: &str) {
+        let tab = self.open(
+            url,
+            OpenTab {
+                after: Some(source.clone()),
+                ..OpenTab::default()
+            },
+        );
+        if let Err(why) = self.split_edit(|b| crate::split::open_link(b, source, &tab)) {
+            self.toast(why);
+        }
+    }
+
     /// Change the splits, then show the stage as they now are. `Err` is
     /// what to say instead (nothing to split with, three is full).
     pub fn split_edit(
