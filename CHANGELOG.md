@@ -19,6 +19,20 @@ release dates.
   Peek's) become a tab without loading again. Used by Copper for Windows;
   not wired into the Linux window yet (copper-browser/Copper#208).
 
+- **What's New, the mini player and Float the Video, shared.**
+  copper-shell-core `updatenews` shows a card once, on the first launch of a
+  newer version (`whatsnew.seen`, the Mac's key); `miniplayer` is the
+  sidebar mini player's model (which background tab plays, its Now Playing,
+  play/pause and ±15 s; apps opt in with `miniplayer::start`); `float` is
+  the Picture-in-Picture script (on its own, only a video you can hear).
+  Used by Copper for Windows; not wired into the Linux window yet
+  (copper-browser/Copper#223).
+
+### Fixed
+
+- **Update checks compare every part of a version**, so four-part versions
+  like `1.0.20261125.130` order correctly (copper-browser/Copper#223).
+
 ## 0.7.0 — 2026-11-24
 
 Caught up with the Mac: Tidy, a morning page, pin lights, heavy pages and big pins sleep, a dozen new agent tools, safer agent sign-ins and a faster, surer Jev.
