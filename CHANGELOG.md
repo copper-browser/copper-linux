@@ -7,6 +7,25 @@ release dates.
 
 ### Added
 
+- **Air Traffic Control's rules, shared.** copper-core `air_traffic` reads and
+  writes `air-traffic.json` in the Mac's format (rules from an app or any,
+  for any site, a host and its subdomains, a path under it or a `*`
+  pattern, to a space and a tab, a new window or Little Copper; an
+  Everything else; `adopt` for Arc's rules) and decides where a link from
+  another app goes, with the Try a link line's words. copper-shell-core
+  `peek` is Peek's page script (Shift-click a link, or — with `peek.pins` —
+  a pinned tab's link to another site) and `Shell::loose_page` /
+  `Shell::bring_in` let a page made outside the row (Little Copper's,
+  Peek's) become a tab without loading again. Used by Copper for Windows;
+  not wired into the Linux window yet (copper-browser/Copper#208).
+- **What's New, the mini player and Float the Video, shared.**
+  copper-shell-core `updatenews` shows a card once, on the first launch of a
+  newer version (`whatsnew.seen`, the Mac's key); `miniplayer` is the
+  sidebar mini player's model (which background tab plays, its Now Playing,
+  play/pause and ±15 s; apps opt in with `miniplayer::start`); `float` is
+  the Picture-in-Picture script (on its own, only a video you can hear).
+  Used by Copper for Windows; not wired into the Linux window yet
+  (copper-browser/Copper#223).
 - **Recently Cleaned and Clean Up (Ctrl+Alt+K).** What the Today sweep, Clear
   and the new Clean Up Tabs (Ctrl+Alt+K, also in Ctrl+K) close is kept for a
   week, at most 100 a space, in `cleaned.json` (the Mac's file); private tabs
@@ -42,6 +61,11 @@ release dates.
   parameter keeps its order and spelling. copper-core `clean_links` also
   makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
   `tab::selection` reads the selected text (copper-browser/Copper#215).
+
+### Fixed
+
+- **Update checks compare every part of a version**, so four-part versions
+  like `1.0.20261125.130` order correctly (copper-browser/Copper#223).
 
 ## 0.7.0 — 2026-11-24
 
