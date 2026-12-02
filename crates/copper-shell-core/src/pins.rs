@@ -325,20 +325,41 @@ mod tests {
     // Mac `BigPinsTests`.
     #[test]
     fn off_a_pin_never_dozes_even_when_memory_is_short() {
-        assert!(!may_doze(false, true, 99.0 * 3600.0, 4 * GB, 7200.0, 300 * MB));
+        assert!(!may_doze(
+            false,
+            true,
+            99.0 * 3600.0,
+            4 * GB,
+            7200.0,
+            300 * MB
+        ));
     }
 
     #[test]
     fn on_over_300_mb_two_hours_unlooked_at_and_memory_short_and_only_then() {
         assert!(may_doze(true, true, 7200.0, 300 * MB, 7200.0, 300 * MB));
         assert!(!may_doze(true, true, 7199.0, 900 * MB, 7200.0, 300 * MB));
-        assert!(!may_doze(true, true, 9.0 * 3600.0, 299 * MB, 7200.0, 300 * MB));
+        assert!(!may_doze(
+            true,
+            true,
+            9.0 * 3600.0,
+            299 * MB,
+            7200.0,
+            300 * MB
+        ));
     }
 
     // Mac `BigPinsTests.notOnTheClock` (Copper#238).
     #[test]
     fn memory_to_spare_slack_and_youtube_left_all_day_stay_loaded() {
-        assert!(!may_doze(true, false, 9.0 * 3600.0, 1200 * MB, 7200.0, 300 * MB));
+        assert!(!may_doze(
+            true,
+            false,
+            9.0 * 3600.0,
+            1200 * MB,
+            7200.0,
+            300 * MB
+        ));
         assert!(!may_doze(true, false, 7200.0, 740 * MB, 7200.0, 300 * MB));
     }
 
