@@ -302,8 +302,12 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
     fn apply_settings(&self, values: &BTreeMap<String, String>) {
         let values = values.clone();
         apply::<P, _, _>(move |s| {
-            let (look, position) = (s.look(), s.tabs_position());
+            let (look, position, right) =
+                (s.look(), s.tabs_position(), s.settings().sidebar_right());
             s.update_settings(|st| st.apply_cloud_values(&values));
+            if s.settings().sidebar_right() != right {
+                s.relayout();
+            }
             let now = s.settings().look();
             if now != look {
                 s.set_look(now);

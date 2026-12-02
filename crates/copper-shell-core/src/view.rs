@@ -128,7 +128,9 @@ pub trait ShellView<P: Platform>: 'static {
     // -- redraws -------------------------------------------------------------
     /// Bring the tab lists, spaces and chrome in line with the shell.
     fn refresh(&self, shell: &Shell<P>, what: &Refresh);
-    /// Tabs down the left or across the top.
+    /// Tabs down the left or across the top; and the rest of the layout
+    /// the settings hold (`sidebar.right`, `interface.size`, `page.frame`,
+    /// `sidebar.width`), read again on every call ([`Shell::relayout`]).
     fn set_layout(&self, shell: &Shell<P>, position: TabsPosition);
     /// The selected page's progress line: shown while `loading`.
     fn set_progress(&self, loading: bool, fraction: f64);

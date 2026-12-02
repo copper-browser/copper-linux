@@ -411,6 +411,20 @@ impl<P: Platform> Shell<P> {
         }
     }
 
+    /// The column's side, the interface size, the page frame or the
+    /// column's width changed: the window lays itself out again
+    /// ([`ShellView::set_layout`] reads them all).
+    pub fn relayout(&self) {
+        self.view().set_layout(self, self.tabs_position());
+        self.0.hub.send(ShellEvent::LayoutChanged);
+    }
+
+    /// The column down the right edge (or back on the left).
+    pub fn set_sidebar_right(&self, on: bool) {
+        self.update_settings(|s| s.set_sidebar_right(on));
+        self.relayout();
+    }
+
     pub fn set_tabs_position(&self, p: TabsPosition) {
         self.update_settings(|s| s.set_tabs_position(p));
         self.view().set_layout(self, p);
