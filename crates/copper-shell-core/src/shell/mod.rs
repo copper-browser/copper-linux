@@ -40,6 +40,9 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+/// Pause whatever plays in a page: its own frames and any it can reach.
+pub(crate) const PAUSE_MEDIA: &str = "(() => { const all = (d) => { for (const m of d.querySelectorAll('video, audio')) { try { m.pause(); } catch (_) {} } for (const f of d.querySelectorAll('iframe')) { try { if (f.contentDocument) all(f.contentDocument); } catch (_) {} } }; all(document); })()";
+
 thread_local! {
     /// The process's shell, a `WeakShell<P>` ([`Shell::new`]; main thread).
     static CURRENT: RefCell<Option<Box<dyn Any>>> = const { RefCell::new(None) };
@@ -1008,11 +1011,10 @@ impl<P: Platform> Shell<P> {
     /// ⇧⌘M (Mac `Browser.pauseMedia`): whatever is playing in this tab
     /// stops — its own frames and any it can reach.
     pub fn pause_media(&self) {
-        const PAUSE: &str = "(() => { const all = (d) => { for (const m of d.querySelectorAll('video, audio')) { try { m.pause(); } catch (_) {} } for (const f of d.querySelectorAll('iframe')) { try { if (f.contentDocument) all(f.contentDocument); } catch (_) {} } }; all(document); })()";
         let Some(page) = self.active_page() else {
             return;
         };
-        let done = page.eval(PAUSE, &copper_engine::World::isolated("copper-media"));
+        let done = page.eval(PAUSE_MEDIA, &copper_engine::World::isolated("copper-media"));
         P::Loop::spawn_local(async move {
             let _ = done.await;
         });

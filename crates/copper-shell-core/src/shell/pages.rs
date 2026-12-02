@@ -575,6 +575,7 @@ impl<P: Platform> Shell<P> {
             }
             PageEvent::AudioPlaying(on) => {
                 slot.audio.set(on);
+                crate::miniplayer::heard(self, id, on);
                 self.view().refresh(self, &Refresh::tab(id));
             }
             PageEvent::Download(d) => {
