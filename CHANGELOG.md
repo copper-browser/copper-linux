@@ -35,6 +35,65 @@ release dates.
   the engine keeps such a world (WebView2); on Linux they stay in the page's
   world, as WebKitGTK forgets a named world between calls
   (copper-browser/Copper#181).
+- **Air Traffic Control's rules, shared.** copper-core `air_traffic` reads and
+  writes `air-traffic.json` in the Mac's format (rules from an app or any,
+  for any site, a host and its subdomains, a path under it or a `*`
+  pattern, to a space and a tab, a new window or Little Copper; an
+  Everything else; `adopt` for Arc's rules) and decides where a link from
+  another app goes, with the Try a link line's words. copper-shell-core
+  `peek` is Peek's page script (Shift-click a link, or — with `peek.pins` —
+  a pinned tab's link to another site) and `Shell::loose_page` /
+  `Shell::bring_in` let a page made outside the row (Little Copper's,
+  Peek's) become a tab without loading again. Used by Copper for Windows;
+  not wired into the Linux window yet (copper-browser/Copper#208).
+- **What's New, the mini player and Float the Video, shared.**
+  copper-shell-core `updatenews` shows a card once, on the first launch of a
+  newer version (`whatsnew.seen`, the Mac's key); `miniplayer` is the
+  sidebar mini player's model (which background tab plays, its Now Playing,
+  play/pause and ±15 s; apps opt in with `miniplayer::start`); `float` is
+  the Picture-in-Picture script (on its own, only a video you can hear).
+  Used by Copper for Windows; not wired into the Linux window yet
+  (copper-browser/Copper#223).
+- **Recently Cleaned and Clean Up (Ctrl+Alt+K).** What the Today sweep, Clear
+  and the new Clean Up Tabs (Ctrl+Alt+K, also in Ctrl+K) close is kept for a
+  week, at most 100 a space, in `cleaned.json` (the Mac's file); private tabs
+  never. Clear's Undo takes its entries back out. Copper for Windows lists
+  them at the foot of Today; here only Clean Up has a key so far
+  (copper-shell-core `cleaned`; copper-browser/Copper#210).
+- **Drop a tab onto a tab to make a folder.** In a column that draws folders,
+  the middle of a top-level Saved row folds the two into a new folder named
+  by their site, or by the configured model for two sites; plus the shared
+  folder operations Rename (children follow), Colour, Ungroup, Close Tabs in
+  Group, New Group from Tab and Move to Folder (copper-shell-core `sidedrop`,
+  `agents::groups`; copper-browser/Copper#210).
+- **Live folders and shared folders, shared code.** A GitHub live folder (your
+  open pull requests and review requests, refreshed every 5 minutes, unread
+  dots, token in the credential store or `gh auth token`, `live-folders.json`)
+  and shared folders (a Saved folder synced through any directory that
+  syncs, the Mac's sealed `.cps` files, invite link and 24 words,
+  `shared-folders.json`), with their timers. Copper for Windows draws them;
+  Linux has no UI for them yet (copper-shell-core `live_folders`,
+  `shared_folders`; copper-browser/Copper#226).
+- **Search engines, sums, `.new` shortcuts and !bangs in the field.**
+  Settings › General's engine list is the Mac's: Google, DuckDuckGo, Bing,
+  Kagi, Perplexity, Ecosia and Brave Search (`search.engine`; Startpage
+  goes, a stored `startpage` falls back to Google), plus a custom `%s`
+  address in `search.custom`. Return on `doc.new` or `new doc` opens it (all
+  seventeen `.new` shortcuts), and `!w paris` or `paris !w` searches the
+  site from DuckDuckGo's 200 most used !bangs, any other !bang going to
+  DuckDuckGo. The calculator, Tab-after-a-site and OpenSearch completions
+  (`search.suggest`) are in copper-core `search` for the shells to wire
+  (copper-browser/Copper#216, #221).
+- **Copy Address copies a clean link.** `utm_*`, `fbclid`, `gclid` and their
+  kin, and site-only trackers like YouTube's `si`, are dropped; every other
+  parameter keeps its order and spelling. copper-core `clean_links` also
+  makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
+  `tab::selection` reads the selected text (copper-browser/Copper#215).
+
+### Fixed
+
+- **Update checks compare every part of a version**, so four-part versions
+  like `1.0.20261125.130` order correctly (copper-browser/Copper#223).
 
 ## 0.7.0 — 2026-11-24
 

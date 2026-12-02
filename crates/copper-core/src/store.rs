@@ -50,13 +50,19 @@ pub enum DataFile {
     Claude,
     Updates,
     Crashes,
+    /// Recently Cleaned (`Fork/Cleaned.swift`).
+    Cleaned,
+    /// Live folders (`Fork/LiveFolders.swift`).
+    LiveFolders,
+    /// Shared folders' bindings (`Fork/SharedFolders.swift`).
+    SharedFolders,
     /// `settings.json` in the config folder (Linux stand-in for `UserDefaults`).
     Settings,
 }
 
 impl DataFile {
     /// Every file.
-    pub const ALL: [DataFile; 20] = [
+    pub const ALL: [DataFile; 23] = [
         DataFile::Session,
         DataFile::History,
         DataFile::Bookmarks,
@@ -76,6 +82,9 @@ impl DataFile {
         DataFile::Claude,
         DataFile::Updates,
         DataFile::Crashes,
+        DataFile::Cleaned,
+        DataFile::LiveFolders,
+        DataFile::SharedFolders,
         DataFile::Settings,
     ];
 
@@ -101,6 +110,9 @@ impl DataFile {
             DataFile::Claude => "claude.json",
             DataFile::Updates => "updates.json",
             DataFile::Crashes => "crashes/crashes.json",
+            DataFile::Cleaned => "cleaned.json",
+            DataFile::LiveFolders => "live-folders.json",
+            DataFile::SharedFolders => "shared-folders.json",
             DataFile::Settings => "settings.json",
         }
     }
