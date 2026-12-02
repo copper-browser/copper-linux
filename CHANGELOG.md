@@ -27,6 +27,21 @@ release dates.
   `shared-folders.json`), with their timers. Copper for Windows draws them;
   Linux has no UI for them yet (copper-shell-core `live_folders`,
   `shared_folders`; copper-browser/Copper#226).
+- **Search engines, sums, `.new` shortcuts and !bangs in the field.**
+  Settings › General's engine list is the Mac's: Google, DuckDuckGo, Bing,
+  Kagi, Perplexity, Ecosia and Brave Search (`search.engine`; Startpage
+  goes, a stored `startpage` falls back to Google), plus a custom `%s`
+  address in `search.custom`. Return on `doc.new` or `new doc` opens it (all
+  seventeen `.new` shortcuts), and `!w paris` or `paris !w` searches the
+  site from DuckDuckGo's 200 most used !bangs, any other !bang going to
+  DuckDuckGo. The calculator, Tab-after-a-site and OpenSearch completions
+  (`search.suggest`) are in copper-core `search` for the shells to wire
+  (copper-browser/Copper#216, #221).
+- **Copy Address copies a clean link.** `utm_*`, `fbclid`, `gclid` and their
+  kin, and site-only trackers like YouTube's `si`, are dropped; every other
+  parameter keeps its order and spelling. copper-core `clean_links` also
+  makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
+  `tab::selection` reads the selected text (copper-browser/Copper#215).
 
 ## 0.7.0 — 2026-11-24
 
