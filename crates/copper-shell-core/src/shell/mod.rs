@@ -593,7 +593,7 @@ impl<P: Platform> Shell<P> {
     /// What the field turns typed text into, with the configured engine.
     pub fn destination(&self, typed: &str) -> Option<String> {
         let engine = self.settings().search_engine();
-        copper_core::address::destination(typed, engine).map(|u| u.to_string())
+        copper_core::address::destination(typed, &engine).map(|u| u.to_string())
     }
 
     /// Go somewhere from the field: in the selected tab (`new_tab == false`

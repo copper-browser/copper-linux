@@ -482,7 +482,9 @@ pub fn register_core(shell: &Shell) {
         "tab-copy-address",
         tab(|s, id| {
             if let Some(t) = s.browser().tab(id) {
-                s.window().clipboard().set_text(&t.url);
+                s.window()
+                    .clipboard()
+                    .set_text(&copper_core::clean_links::strip(&t.url));
             }
         }),
     );
@@ -567,7 +569,9 @@ pub fn register_core(shell: &Shell) {
             .when(|s| s.active_page().is_some()),
         Command::new("copy-address", "Copy Address", "edit-copy-symbolic", |s| {
             if let Some(t) = s.browser().active() {
-                s.window().clipboard().set_text(&t.url);
+                s.window()
+                    .clipboard()
+                    .set_text(&copper_core::clean_links::strip(&t.url));
             }
             s.toast("Address copied");
         })

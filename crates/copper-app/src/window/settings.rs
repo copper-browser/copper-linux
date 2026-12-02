@@ -164,7 +164,7 @@ fn general(shell: &Shell) -> adw::PreferencesPage {
 
     let search = adw::PreferencesGroup::new();
     search.set_title("Search");
-    let names: Vec<&str> = ENGINES.iter().map(|e| e.name).collect();
+    let names: Vec<&str> = ENGINES.iter().map(|e| &*e.name).collect();
     let current = shell.settings().search_engine().id;
     let at = ENGINES.iter().position(|e| e.id == current).unwrap_or(0);
     let engine = combo("Search with", &names, at);
