@@ -131,7 +131,7 @@ pub struct Inputs<'a> {
     /// What the field holds (with it); empty means the same as `typed`.
     pub full: &'a str,
     /// The search engine's name ("Google").
-    pub engine: &'a str,
+    pub engine: String,
     /// Where Return would go with the text: for an address, what the field
     /// holds (with the offered completion); for words, the search for what
     /// was typed.
@@ -736,7 +736,7 @@ mod tests {
     fn git(tab: &TabId) -> Inputs<'static> {
         Inputs {
             typed: "git",
-            engine: "Google",
+            engine: "Google".into(),
             destination: Some("https://www.google.com/search?q=git".into()),
             is_address: false,
             tabs: vec![open_tab(
@@ -819,7 +819,7 @@ mod tests {
         // Nothing but the search: Return searches.
         let only = Inputs {
             typed: "zzz qq",
-            engine: "Google",
+            engine: "Google".into(),
             destination: Some("https://www.google.com/search?q=zzz+qq".into()),
             ..Default::default()
         };

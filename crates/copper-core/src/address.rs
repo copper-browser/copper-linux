@@ -151,64 +151,15 @@ pub fn query_escape(text: &str) -> String {
     out
 }
 
-/// A search engine: a name and a URL template with `{q}` for the escaped
-/// query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchEngine {
-    /// Stable id stored in settings (`google`, `duckduckgo`, …).
-    pub id: &'static str,
-    pub name: &'static str,
-    pub template: &'static str,
-}
+pub use crate::search::{ENGINES, SearchEngine};
 
-/// Built-in engines. The Mac only has Google; the rest are Linux additions
-/// selected by the `search.engine` setting.
-pub const ENGINES: [SearchEngine; 5] = [
-    SearchEngine {
-        id: "google",
-        name: "Google",
-        template: "https://www.google.com/search?q={q}",
-    },
-    SearchEngine {
-        id: "duckduckgo",
-        name: "DuckDuckGo",
-        template: "https://duckduckgo.com/?q={q}",
-    },
-    SearchEngine {
-        id: "bing",
-        name: "Bing",
-        template: "https://www.bing.com/search?q={q}",
-    },
-    SearchEngine {
-        id: "kagi",
-        name: "Kagi",
-        template: "https://kagi.com/search?q={q}",
-    },
-    SearchEngine {
-        id: "startpage",
-        name: "Startpage",
-        template: "https://www.startpage.com/do/search?q={q}",
-    },
-];
-
-impl SearchEngine {
-    /// The engine with this id, or Google.
-    pub fn by_id(id: &str) -> &'static SearchEngine {
-        ENGINES.iter().find(|e| e.id == id).unwrap_or(&ENGINES[0])
-    }
-    /// The results page for `text`, or `None` for blank text.
-    pub fn url_for(&self, text: &str) -> Option<Url> {
-        let words = text.trim();
-        if words.is_empty() {
-            return None;
-        }
-        Url::parse(&self.template.replace("{q}", &query_escape(words))).ok()
-    }
-}
-
-/// A place if it can be one, else a search (`Google.destination(for:)`).
+/// A place if it can be one, else a search (`Google.destination(for:)`):
+/// a `.new` shortcut typed in full is the place it names, and a !bang
+/// searches its site.
 pub fn destination(typed: &str, engine: &SearchEngine) -> Option<Url> {
-    url_from_typed(typed).or_else(|| engine.url_for(typed))
+    crate::search::quick_new::url(typed)
+        .or_else(|| url_from_typed(typed))
+        .or_else(|| crate::search::search(typed, engine).map(|f| f.url))
 }
 
 #[cfg(test)]

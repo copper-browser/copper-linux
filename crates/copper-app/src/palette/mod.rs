@@ -772,7 +772,7 @@ fn inputs<'a>(shell: &Shell, typed: &'a str, full: &'a str, purpose: Purpose) ->
     Inputs {
         typed,
         full,
-        engine: engine.name,
+        engine: engine.name.to_string(),
         destination,
         is_address,
         tabs,
