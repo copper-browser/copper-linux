@@ -330,7 +330,8 @@ pub async fn wait_checked<P: Platform>(limit: Duration) -> bool {
     false
 }
 
-/// `a` is a newer version than `b` (semver order; a pre-release sorts
+/// `a` is a newer version than `b` (semver order, every dotted part
+/// compared — the Mac's are four, `1.0.20261125.130`; a pre-release sorts
 /// before its release).
 pub fn is_newer(a: &str, b: &str) -> bool {
     fn parse(v: &str) -> (Vec<u64>, Option<String>) {
@@ -340,12 +341,14 @@ pub fn is_newer(a: &str, b: &str) -> bool {
             None => (v, None),
         };
         let core = core.split('+').next().unwrap_or(core);
-        let mut nums: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
-        nums.resize(3, 0);
+        let nums: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
         (nums, pre)
     }
-    let (an, ap) = parse(a);
-    let (bn, bp) = parse(b);
+    let (mut an, ap) = parse(a);
+    let (mut bn, bp) = parse(b);
+    let parts = an.len().max(bn.len()).max(3);
+    an.resize(parts, 0);
+    bn.resize(parts, 0);
     match an.cmp(&bn) {
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
@@ -484,6 +487,14 @@ mod tests {
         assert!(is_newer("0.1.0", "0.1.0-rc.1"));
         assert!(!is_newer("0.1.0-rc.1", "0.1.0"));
         assert!(is_newer("0.1.0-rc.2", "0.1.0-rc.1"));
+        // Four parts, as the Mac's are; the shorter is padded with zeros.
+        assert!(is_newer("1.0.20261125.130", "1.0.20261120.120"));
+        assert!(is_newer("1.0.20261125.131", "1.0.20261125.130"));
+        assert!(!is_newer("1.0.20261125.130", "1.0.20261125.130"));
+        assert!(!is_newer("1.0.20261120.120", "1.0.20261125.130"));
+        assert!(!is_newer("1.0.0", "1.0"));
+        assert!(!is_newer("1.0.0.0", "1.0"));
+        assert!(is_newer("1.0.0.1", "1.0"));
     }
 
     #[test]
