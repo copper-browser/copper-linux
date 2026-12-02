@@ -18,6 +18,9 @@
 //!   list (`ignore-previous-rules` + `if-domain`), for callers that cannot
 //!   swap filters at navigation time.
 //! - [`curtain`] — `hidden.json` → the user stylesheet for one site.
+//! - [`lists`] — the real block lists (EasyList, EasyPrivacy, cookie
+//!   notices, regional lists, your own filters; Mac #211), one [`List`] per
+//!   piece ([`List::of`]).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -27,6 +30,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub mod curtain;
+pub mod lists;
 
 /// The rule list's identifier on macOS; compiled ids here start with it.
 pub const IDENTIFIER: &str = "office-shield";
@@ -204,28 +208,68 @@ impl List {
     /// `hosts` (exact hosts, as `shield.paused` keeps them). With no usable
     /// host this is [`List::standard`].
     pub fn exempting<'a>(hosts: impl IntoIterator<Item = &'a str>) -> Self {
-        let hosts: BTreeSet<String> = hosts.into_iter().filter_map(domain_key).collect();
-        if hosts.is_empty() {
+        let Some(rule) = exemption(hosts) else {
             return Self::standard();
-        }
+        };
         let mut rules = rules();
-        rules.push(Rule {
-            trigger: Trigger {
-                url_filter: ".*".into(),
-                load_type: None,
-                if_domain: Some(hosts.into_iter().collect()),
-            },
-            action: Action {
-                kind: "ignore-previous-rules".into(),
-                selector: None,
-            },
-        });
+        rules.push(rule);
         let json = serde_json::to_string(&rules).expect("rules serialise");
         List {
             id: cache_id(&json),
             json,
         }
     }
+
+    /// One piece's JSON (a [`lists::Piece`] read) stored as `id`, plus the
+    /// same final `ignore-previous-rules` for `hosts`; the id then carries
+    /// a hash of those hosts, so each set of paused sites is its own list.
+    pub fn of<'a>(id: &str, json: String, hosts: impl IntoIterator<Item = &'a str>) -> Self {
+        let Some(rule) = exemption(hosts) else {
+            return List {
+                id: id.to_string(),
+                json,
+            };
+        };
+        let sites = rule.trigger.if_domain.clone().unwrap_or_default();
+        let rule = serde_json::to_string(&rule).expect("rule serialises");
+        let body = json.trim_end().strip_suffix(']').unwrap_or("[").trim_end();
+        let json = if body.trim_start() == "[" {
+            format!("[{rule}]")
+        } else {
+            format!("{body},{rule}]")
+        };
+        List {
+            id: variant_id(id, sites.iter().map(String::as_str)),
+            json,
+        }
+    }
+}
+
+/// The id [`List::of`] gives piece `id` with `hosts` exempt: `id` itself
+/// when no host is usable, else `id-<8 hex of the sorted hosts' hash>`.
+pub fn variant_id<'a>(id: &str, hosts: impl IntoIterator<Item = &'a str>) -> String {
+    let hosts: BTreeSet<String> = hosts.into_iter().filter_map(domain_key).collect();
+    if hosts.is_empty() {
+        return id.to_string();
+    }
+    let hash = cache_id(&hosts.into_iter().collect::<Vec<_>>().join(","));
+    format!("{id}-{}", &hash[IDENTIFIER.len() + 1..IDENTIFIER.len() + 9])
+}
+
+/// `ignore-previous-rules` on pages of `hosts`, when any is usable.
+fn exemption<'a>(hosts: impl IntoIterator<Item = &'a str>) -> Option<Rule> {
+    let hosts: BTreeSet<String> = hosts.into_iter().filter_map(domain_key).collect();
+    (!hosts.is_empty()).then(|| Rule {
+        trigger: Trigger {
+            url_filter: ".*".into(),
+            load_type: None,
+            if_domain: Some(hosts.into_iter().collect()),
+        },
+        action: Action {
+            kind: "ignore-previous-rules".into(),
+            selector: None,
+        },
+    })
 }
 
 /// Load `list` from the engine's filter store, or compile and store it when
@@ -419,5 +463,31 @@ mod tests {
                                "action": {"type": "ignore-previous-rules"}})
         );
         assert_eq!(List::exempting(["bücher.de", ""]), a);
+    }
+
+    #[test]
+    fn pieces_carry_the_paused_sites() {
+        let json = r#"[{"trigger":{"url-filter":"ads"},"action":{"type":"block"}}]"#;
+        let plain = List::of("shield-x-1", json.into(), []);
+        assert_eq!(plain.id, "shield-x-1");
+        assert_eq!(plain.json, json);
+        let a = List::of("shield-x-1", format!("{json}\n"), ["b.test", "a.test"]);
+        assert!(a.id.starts_with("shield-x-1-") && a.id.len() == "shield-x-1-".len() + 8);
+        let v: Value = serde_json::from_str(&a.json).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(
+            v[1]["trigger"]["if-domain"],
+            serde_json::json!(["a.test", "b.test"])
+        );
+        assert_eq!(
+            a.id,
+            List::of("shield-x-1", json.into(), ["a.test", "b.test"]).id
+        );
+        assert_ne!(a.id, List::of("shield-x-1", json.into(), ["a.test"]).id);
+        assert_eq!(a.id, variant_id("shield-x-1", ["A.test.", "b.test"]));
+        assert_eq!(variant_id("shield-x-1", ["bücher.de"]), "shield-x-1");
+        let empty = List::of("e", " [ ] ".into(), ["a.test"]);
+        let v: Value = serde_json::from_str(&empty.json).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
     }
 }

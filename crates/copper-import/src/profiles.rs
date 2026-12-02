@@ -11,7 +11,9 @@ use crate::copy::copy_read;
 
 /// The profile folders (children with a Preferences file) under `root`, in
 /// Chrome's order: Default first, then Profile 1, 2 … 10 compared as
-/// numbers. Guest and System profiles hold nothing to move.
+/// numbers. Guest and System profiles hold nothing to move. A root that is
+/// itself the profile (Opera) is `[""]`; a Firefox or Zen root lists its
+/// `profiles.ini` paths.
 pub fn profiles(root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -28,6 +30,18 @@ pub fn profiles(root: &Path) -> Vec<String> {
         (false, true) => Ordering::Greater,
         _ => natural(a, b),
     });
+    if names.is_empty() {
+        if root.join("Preferences").is_file() {
+            // Opera: the root is the profile, no `Default` under it.
+            names.push(String::new());
+        } else {
+            // Firefox, Zen: `profiles.ini`'s paths, the everyday one first.
+            names = crate::firefox::profiles(root)
+                .into_iter()
+                .map(|p| p.path)
+                .collect();
+        }
+    }
     names
 }
 
@@ -70,6 +84,7 @@ pub struct ProfileInfo {
 /// its name and avatar.
 pub fn profile_infos(root: &Path) -> Vec<ProfileInfo> {
     let cache = info_cache(root);
+    let gecko = crate::firefox::profiles(root);
     profiles(root)
         .into_iter()
         .map(|folder| {
@@ -81,7 +96,14 @@ pub fn profile_infos(root: &Path) -> Vec<ProfileInfo> {
                 .map(|f| dir.join(f))
                 .filter(|p| p.is_file());
             ProfileInfo {
-                name: preferences_name(&dir).or_else(|| entry.and_then(|e| text(e, "name"))),
+                name: preferences_name(&dir)
+                    .or_else(|| entry.and_then(|e| text(e, "name")))
+                    .or_else(|| {
+                        gecko
+                            .iter()
+                            .find(|p| p.path == folder)
+                            .map(|p| p.name.clone())
+                    }),
                 avatar_icon: entry.and_then(|e| text(e, "avatar_icon")),
                 picture,
                 folder,

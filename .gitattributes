@@ -5,6 +5,7 @@
 *.png binary
 *.ico binary
 *.sqlite binary
+*.xz binary
 # cmd.exe misparses LF-only batch files.
 *.cmd text eol=crlf
 *.bat text eol=crlf

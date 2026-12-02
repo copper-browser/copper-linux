@@ -57,6 +57,18 @@ pub mod keys {
     pub const SHIELD: &str = "shield";
     /// Hosts the ad blocker is off for, sorted.
     pub const SHIELD_PAUSED: &str = "shield.paused";
+    /// `shield.<kind>`: one kind of block list on (`ads`, `trackers`,
+    /// `cookies`, `regional`, `custom`). Default true (Mac
+    /// `ShieldLists.isOn`).
+    pub const SHIELD_KIND_PREFIX: &str = "shield.";
+    /// Your own filters, as typed (Mac `ShieldLists.rulesKey`).
+    pub const SHIELD_CUSTOM_RULES: &str = "shield.custom.rules";
+    /// Your own filter list's address (Mac `ShieldLists.urlKey`).
+    pub const SHIELD_CUSTOM_URL: &str = "shield.custom.url";
+    /// The anonymous daily ping. Default true (Mac `Preferences.pings`).
+    pub const PING: &str = "ping";
+    /// `yyyy-MM-dd` (UTC) of the last ping the server took.
+    pub const PING_LAST: &str = "ping.last";
     /// Passkeys (not on Linux v1).
     pub const PASSKEYS: &str = "passkeys";
     /// Download folder path.
@@ -388,6 +400,33 @@ impl Settings {
         hosts.dedup();
         self.set(keys::SHIELD_PAUSED, Value::from(hosts));
     }
+    /// One kind of block list (`ads`, `trackers`, `cookies`, `regional`,
+    /// `custom`) on, as `shield.<kind>` keeps it (default on).
+    pub fn shield_kind(&self, kind: &str) -> bool {
+        self.bool_or(&format!("{}{kind}", keys::SHIELD_KIND_PREFIX), true)
+    }
+    pub fn set_shield_kind(&mut self, kind: &str, on: bool) {
+        self.set(&format!("{}{kind}", keys::SHIELD_KIND_PREFIX), on);
+    }
+    /// Your own filters, as typed (empty when none).
+    pub fn shield_custom_rules(&self) -> &str {
+        self.string(keys::SHIELD_CUSTOM_RULES).unwrap_or_default()
+    }
+    /// Your own filter list's address, trimmed (empty when none).
+    pub fn shield_custom_url(&self) -> &str {
+        self.string(keys::SHIELD_CUSTOM_URL)
+            .unwrap_or_default()
+            .trim()
+    }
+
+    /// The anonymous daily ping (default on).
+    pub fn pings(&self) -> bool {
+        self.bool_or(keys::PING, true)
+    }
+    pub fn set_pings(&mut self, on: bool) {
+        self.set(keys::PING, on);
+    }
+
     /// Whether the shield applies to `host`.
     pub fn shield_active_on(&self, host: &str) -> bool {
         self.shield() && !self.shield_paused_on(host)
@@ -563,6 +602,15 @@ mod tests {
         assert!(!s.shield_active_on("a.test"));
         s.set_shield_paused("a.test", false);
         assert!(s.shield_active_on("a.test"));
+        assert!(s.shield_kind("cookies") && s.pings());
+        s.set_shield_kind("cookies", false);
+        s.set_pings(false);
+        assert_eq!(s.get("shield.cookies"), Some(&Value::Bool(false)));
+        assert_eq!(s.get("ping"), Some(&Value::Bool(false)));
+        assert!(!s.shield_kind("cookies") && s.shield_kind("ads") && !s.pings());
+        s.set(keys::SHIELD_CUSTOM_URL, " https://x.test/list.txt ");
+        assert_eq!(s.shield_custom_url(), "https://x.test/list.txt");
+        assert_eq!(s.shield_custom_rules(), "");
         assert_eq!(s.search_engine().id, "google");
         let mut cloud = BTreeMap::new();
         cloud.insert("look".to_string(), "dark".to_string());

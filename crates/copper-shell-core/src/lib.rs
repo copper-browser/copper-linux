@@ -55,6 +55,7 @@ pub mod options;
 pub mod palette;
 pub mod peek;
 pub mod permit;
+pub mod ping;
 pub mod pinlight;
 pub mod pins;
 pub mod private;

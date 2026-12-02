@@ -13,6 +13,11 @@ copper-pagejs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+# The Mac's xz-packed block lists (pure Rust, no C library).
+lzma-rs = "0.3"
+
+[dev-dependencies]
+regex = "1"
 
 # The WebKitGTK test (tests/webkit.rs) is Linux-only; elsewhere the target
 # only prints SKIPPED, so these never build on Windows.

@@ -4,6 +4,9 @@
 //! last-active times. `Tabs_*` is the recently-closed list, whose ids
 //! restart every launch: it is never replayed as open tabs.
 //!
+//! Firefox and Zen roots and profile folders are read by
+//! [`crate::firefox`] into the same spaces.
+//!
 //! A running browser keeps its session file open. When it won't share it
 //! (Windows) and nothing else could be read, the read is
 //! [`ImportError::InUse`]: close the browser and try again.
@@ -23,6 +26,9 @@ pub struct OpenTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// Zen: a space's pinned tab, which Copper keeps as Saved (Essentials
+    /// are the pins). Always false from Chromium.
+    pub saved: bool,
     /// The id of a group in the owning [`ImportedSpace::groups`].
     pub group: Option<String>,
     /// When it was last in front, Unix seconds.
@@ -69,6 +75,9 @@ fn has_session_files(folder: &Path) -> bool {
 /// An error only when session files exist and none could be read; a fresh
 /// browser with none at all has no tabs open.
 pub fn read(root: &Path, source: &str) -> Result<Vec<ImportedSpace>, ImportError> {
+    if is_gecko_root(root) {
+        return crate::firefox::read_tabs(root, source);
+    }
     let profiles = profiles(root);
     if profiles.is_empty() {
         return Err(ImportError::Unreadable(format!("{source}'s session files")));
@@ -99,6 +108,9 @@ pub fn read(root: &Path, source: &str) -> Result<Vec<ImportedSpace>, ImportError
 
 /// One profile folder (or its `Sessions`).
 pub fn read_profile(profile_dir: &Path, source: &str) -> Result<Vec<ImportedSpace>, ImportError> {
+    if profile_dir.join("places.sqlite").is_file() {
+        return crate::firefox::read_profile_tabs(profile_dir, source);
+    }
     let profile = profile_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -120,6 +132,11 @@ pub fn read_profile(profile_dir: &Path, source: &str) -> Result<Vec<ImportedSpac
         Some((spaces, true)) => Ok(spaces),
         _ => Err(unreadable("session files".into(), in_use)),
     }
+}
+
+/// A Firefox or Zen root: `profiles.ini`, or its profiles without one.
+fn is_gecko_root(root: &Path) -> bool {
+    !crate::firefox::profiles(root).is_empty()
 }
 
 /// Nothing could be read: because the browser holds the files, or not.
@@ -293,6 +310,7 @@ fn parse(
                     url: nav.url.clone(),
                     title: nav.title.clone(),
                     pinned: tab.pinned,
+                    saved: false,
                     group: None,
                     seen: tab.last_active,
                     active: tab.index == Some(window.selected_tab),
