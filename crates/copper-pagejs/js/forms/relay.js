@@ -28,9 +28,11 @@ function () {
   // one-time code, a new password, a card's number or code, a hidden vault
   // field. The agent's page readers (page/helper.js, jev/fast.js) print such
   // a box's value as a placeholder, never as itself.
+  // The readers run in Copper's own world (copper_pagejs::AGENT_WORLD), where
+  // this world's set can't be seen: the box carries the mark too.
   var secretFields = window.__copperSecretFields || (window.__copperSecretFields = new WeakSet());
   var secretKinds = { password: 1, otp: 1, cardNumber: 1, cardCode: 1, ssn: 1 };
-  function hide(box) { try { if (box) secretFields.add(box); } catch (e) {} }
+  function hide(box) { try { if (box) { secretFields.add(box); box.setAttribute('data-copper-secret', ''); } } catch (e) {} }
 
   // The same account, however the page wrote it: "Ann@x.com " is ann@x.com,
   // and a box holding only the name before the @ holds that account too.

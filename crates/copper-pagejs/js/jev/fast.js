@@ -16,6 +16,7 @@
   const secret = e => { try {
     const kept=e?.ownerDocument?.defaultView?.__copperSecretFields;
     if (kept && typeof kept.has==='function' && kept.has(e)) return true;
+    if (e?.hasAttribute?.('data-copper-secret')) return true;
     if (e?.tagName==='INPUT' && String(e.getAttribute('type')||'').toLowerCase()==='password') return true;
     return /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\s|$)/i.test(e?.getAttribute?.('autocomplete')||'');
   } catch (_) { return false; } };
