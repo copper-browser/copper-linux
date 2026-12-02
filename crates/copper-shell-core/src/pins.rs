@@ -18,9 +18,12 @@
 //!   three times in ten minutes at most ([`crate::crash`]).
 //!
 //! Settings › Tabs › Let big pins sleep (on unless turned off; `copper pins
-//! sleep off`): a pin over 300 MB that nobody has looked at for two hours
-//! sleeps like any tab ([`may_doze`]) and waits, asleep, until you go to
-//! it; a pin asleep at quit stays asleep at launch ([`asleep_at_launch`]).
+//! sleep off`): while memory is short — and for ten minutes after the
+//! system last said so — a pin over 300 MB that nobody has looked at for
+//! two hours sleeps like any tab ([`may_doze`]) and waits, asleep, until you
+//! go to it; never on the clock alone (Copper#238: Slack and YouTube were
+//! reloaded on nearly every return). A pin asleep at quit stays asleep at
+//! launch ([`asleep_at_launch`]); one only left long loads.
 
 use crate::crash::Limit;
 use crate::main_loop::MainLoop;
@@ -37,26 +40,22 @@ const MB: u64 = 1 << 20;
 /// How long the background loader waits on one pin before the next.
 const LOAD_AT_MOST: Duration = Duration::from_secs(8);
 
+/// How long after the system last said memory is short a big pin may doze.
+pub const SHORT_FOR: f64 = 10.0 * 60.0;
+
 /// A pin whose page holds at least `least` bytes and that nobody has looked
-/// at for `after` seconds may sleep, when big pins may (`on`).
-pub fn may_doze(on: bool, hidden: f64, bytes: u64, after: f64, least: u64) -> bool {
-    on && hidden >= after && bytes >= least
+/// at for `after` seconds may sleep, when big pins may (`on`) and memory is
+/// short (`short`).
+pub fn may_doze(on: bool, short: bool, hidden: f64, bytes: u64, after: f64, least: u64) -> bool {
+    on && short && hidden >= after && bytes >= least
 }
 
 /// At launch, whether a pin stays asleep until it is looked at: it was
-/// asleep when the session was written, or it is big and was left long
-/// enough — and there is a picture to show where the platform draws them
-/// (`covered`). Off, never.
-pub fn asleep_at_launch(
-    on: bool,
-    covered: bool,
-    dozed: bool,
-    hidden: f64,
-    bytes: u64,
-    after: f64,
-    least: u64,
-) -> bool {
-    on && covered && (dozed || may_doze(true, hidden, bytes, after, least))
+/// asleep when the session was written (so memory was short then), and
+/// there is a picture to show where the platform draws them (`covered`).
+/// Left long alone is not enough. Off, never.
+pub fn asleep_at_launch(on: bool, covered: bool, dozed: bool) -> bool {
+    on && covered && dozed
 }
 
 /// A pin with somewhere to be and no page there. A blank pin has nothing
@@ -77,6 +76,9 @@ pub(crate) struct Pins {
     looking: Cell<bool>,
     /// The loader is running.
     loading: Cell<bool>,
+    /// Until when (Unix seconds) memory counts as short: [`SHORT_FOR`] from
+    /// the last time the system said so (Mac `PinsAwake.shortUntil`).
+    short_until: Cell<f64>,
 }
 
 impl Default for Pins {
@@ -87,6 +89,7 @@ impl Default for Pins {
             started: Cell::new(false),
             looking: Cell::new(false),
             loading: Cell::new(false),
+            short_until: Cell::new(0.0),
         }
     }
 }
@@ -102,12 +105,36 @@ fn rules<P: Platform>(shell: &Shell<P>) -> (bool, f64, u64) {
 }
 
 impl<P: Platform> Shell<P> {
-    /// Whether pin `id` may sleep now: big pins may, it has been left long
-    /// enough and its page (last weighed) is big enough.
+    /// Whether pin `id` may sleep now: big pins may, memory is short, it
+    /// has been left long enough and its page (last weighed) is big enough.
     pub(crate) fn pin_may_doze(&self, id: &TabId, hidden: f64) -> bool {
         let (on, after, least) = rules(self);
+        if !on || hidden < after {
+            return false;
+        }
         let bytes = self.weight_of(id).map_or(0, |w| w.bytes);
-        may_doze(on, hidden, bytes, after, least)
+        may_doze(on, self.memory_short(), hidden, bytes, after, least)
+    }
+
+    /// Whether memory is short now or was within [`SHORT_FOR`]: the
+    /// platform's memory (Windows `GlobalMemoryStatusEx`, Linux
+    /// `/proc/meminfo`) under the warning line starts the ten minutes.
+    pub fn memory_short(&self) -> bool {
+        let now = copper_core::UnixTime::now().0;
+        let pressed = P::memory().is_some_and(|(total, free)| {
+            crate::sleep::Pressure::of(total, free) != crate::sleep::Pressure::None
+        });
+        if pressed {
+            self.note_memory_short();
+        }
+        now < self.pins_state().short_until.get()
+    }
+
+    /// The system (or a test, Mac bench `sleep pressure`) says memory is
+    /// short: big pins may doze for the next [`SHORT_FOR`].
+    pub fn note_memory_short(&self) {
+        let until = copper_core::UnixTime::now().0 + SHORT_FOR;
+        self.pins_state().short_until.set(until);
     }
 
     /// The launch has settled: pins asleep at quit stay asleep, every other
@@ -116,8 +143,7 @@ impl<P: Platform> Shell<P> {
         if self.pins_state().started.replace(true) {
             return;
         }
-        let (on, after, least) = rules(self);
-        let now = copper_core::UnixTime::now().0;
+        let on = self.settings().big_pins_sleep();
         let draws = self.draws_covers();
         let asleep: Vec<TabId> = {
             let b = self.browser();
@@ -126,11 +152,10 @@ impl<P: Platform> Shell<P> {
                 .filter(|t| t.sleeping)
                 .filter(|t| {
                     let dozed = t.extra.get("dozed").and_then(Value::as_bool) == Some(true);
-                    let bytes = t.extra.get("mb").and_then(Value::as_u64).unwrap_or(0) * MB;
                     // Where nothing draws a picture, every wake is white:
                     // nothing to wait for.
                     let covered = !draws || self.cover_kept(&t.url, b.profile_of(&t.id).as_deref());
-                    asleep_at_launch(on, covered, dozed, now - t.seen.0, bytes, after, least)
+                    asleep_at_launch(on, covered, dozed)
                 })
                 .map(|t| t.id.clone())
                 .collect()
@@ -273,6 +298,7 @@ impl<P: Platform> Shell<P> {
             .collect();
         json!({
             "bigPinsSleep": on,
+            "memoryShort": self.memory_short(),
             "afterSeconds": after as u64,
             "overMB": least / MB,
             "pins": pins,
@@ -298,35 +324,35 @@ mod tests {
 
     // Mac `BigPinsTests`.
     #[test]
-    fn off_a_pin_never_dozes() {
-        assert!(!may_doze(false, 99.0 * 3600.0, 4 * GB, 7200.0, 300 * MB));
+    fn off_a_pin_never_dozes_even_when_memory_is_short() {
+        assert!(!may_doze(false, true, 99.0 * 3600.0, 4 * GB, 7200.0, 300 * MB));
     }
 
     #[test]
-    fn on_over_300_mb_and_two_hours_unlooked_at_and_only_then() {
-        assert!(may_doze(true, 7200.0, 300 * MB, 7200.0, 300 * MB));
-        assert!(!may_doze(true, 7199.0, 900 * MB, 7200.0, 300 * MB));
-        assert!(!may_doze(true, 9.0 * 3600.0, 299 * MB, 7200.0, 300 * MB));
+    fn on_over_300_mb_two_hours_unlooked_at_and_memory_short_and_only_then() {
+        assert!(may_doze(true, true, 7200.0, 300 * MB, 7200.0, 300 * MB));
+        assert!(!may_doze(true, true, 7199.0, 900 * MB, 7200.0, 300 * MB));
+        assert!(!may_doze(true, true, 9.0 * 3600.0, 299 * MB, 7200.0, 300 * MB));
+    }
+
+    // Mac `BigPinsTests.notOnTheClock` (Copper#238).
+    #[test]
+    fn memory_to_spare_slack_and_youtube_left_all_day_stay_loaded() {
+        assert!(!may_doze(true, false, 9.0 * 3600.0, 1200 * MB, 7200.0, 300 * MB));
+        assert!(!may_doze(true, false, 7200.0, 740 * MB, 7200.0, 300 * MB));
     }
 
     // Mac `BigPinsLaunchTests`.
-    fn launch(on: bool, covered: bool, dozed: bool, hidden: f64, bytes: u64) -> bool {
-        asleep_at_launch(on, covered, dozed, hidden, bytes, 7200.0, 300 * MB)
-    }
-
     #[test]
-    fn dozed_or_big_and_left_with_a_picture_stays_asleep_recent_or_small_loads() {
-        assert!(launch(true, true, true, 0.0, 0));
-        assert!(launch(true, true, false, 3.0 * 3600.0, 900 * MB));
-        assert!(!launch(true, true, false, 60.0, 900 * MB));
-        assert!(!launch(true, true, false, 9.0 * 3600.0, 100 * MB));
-        assert!(!launch(true, false, true, 0.0, 0));
+    fn dozed_at_the_quit_with_a_picture_stays_asleep_only_left_long_loads() {
+        assert!(asleep_at_launch(true, true, true));
+        assert!(!asleep_at_launch(true, true, false));
+        assert!(!asleep_at_launch(true, false, true));
     }
 
     #[test]
     fn setting_off_every_pin_loads_whatever_the_session_said() {
-        assert!(!launch(false, true, true, 0.0, 0));
-        assert!(!launch(false, true, false, 9.0 * 3600.0, 900 * MB));
+        assert!(!asleep_at_launch(false, true, true));
     }
 
     #[test]
