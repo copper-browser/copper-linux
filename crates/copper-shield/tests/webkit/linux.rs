@@ -18,7 +18,9 @@ use copper_shield::{List, Shield, UNWANTED, compiled};
 use gtk4::prelude::*;
 
 const STEP: Duration = Duration::from_secs(40);
-const WATCHDOG: Duration = Duration::from_secs(400);
+const WATCHDOG: Duration = Duration::from_secs(900);
+/// Every bundled list through WebKit's compiler (`bundled`).
+const BUNDLED_STEP: Duration = Duration::from_secs(480);
 
 /// Ten of the Mac's unwanted domains, each one tracker on the fixture page.
 const TEN: [&str; 10] = [
@@ -344,6 +346,43 @@ async fn check_trouble(ctx: &mut Ctx) -> Res {
     Ok(format!("refused: {}", shield.trouble().unwrap_or_default()))
 }
 
+/// Every bundled list (Mac `ShieldListsTests.compiles`), one with paused
+/// sites baked in, and your own filters compile in WebKitGTK.
+async fn check_bundled(ctx: &mut Ctx) -> Res {
+    let mut pieces = copper_shield::lists::every();
+    pieces.extend(copper_shield::lists::custom(
+        "||ads.example.com^\n##.banner\nexample.org##.popup",
+        "",
+    ));
+    let mut report = Vec::new();
+    for (n, piece) in pieces.iter().enumerate() {
+        let (json, rules) = piece
+            .read()
+            .ok_or_else(|| format!("{} didn't read", piece.id))?;
+        let paused = ["example.com", "www.example.com"];
+        let list = if n == 0 {
+            List::of(&piece.id, json, paused)
+        } else {
+            List::of(&piece.id, json, [])
+        };
+        let started = std::time::Instant::now();
+        let filter = ctx
+            .engine
+            .compile_content_filter(&list.id, &list.json)
+            .await
+            .map_err(|e| format!("WebKit refused {}: {e}", piece.id))?;
+        ensure(filter.id() == list.id, || format!("id {}", filter.id()))?;
+        let _ = ctx.engine.remove_content_filter(&list.id).await;
+        report.push(format!(
+            "{} {rules} rules {} ms",
+            list.id,
+            started.elapsed().as_millis()
+        ));
+    }
+    println!("shield bundled: {}", report.join("; "));
+    Ok(format!("{} lists compiled", pieces.len()))
+}
+
 const CHECKS: &[&str] = &[
     "baseline",
     "compile",
@@ -352,6 +391,7 @@ const CHECKS: &[&str] = &[
     "paused",
     "exempting",
     "trouble",
+    "bundled",
 ];
 
 fn run<'a>(ctx: &'a mut Ctx, name: &str) -> Pin<Box<dyn Future<Output = Res> + 'a>> {
@@ -363,6 +403,7 @@ fn run<'a>(ctx: &'a mut Ctx, name: &str) -> Pin<Box<dyn Future<Output = Res> + '
         "paused" => Box::pin(check_paused(ctx)),
         "exempting" => Box::pin(check_exempting(ctx)),
         "trouble" => Box::pin(check_trouble(ctx)),
+        "bundled" => Box::pin(check_bundled(ctx)),
         _ => unreachable!(),
     }
 }
@@ -407,7 +448,12 @@ pub fn main() {
     let fails = glib::MainContext::default().block_on(async move {
         let mut fails = 0;
         for &name in CHECKS {
-            let res = match glib::future_with_timeout(STEP, run(&mut ctx, name)).await {
+            let limit = if name == "bundled" {
+                BUNDLED_STEP
+            } else {
+                STEP
+            };
+            let res = match glib::future_with_timeout(limit, run(&mut ctx, name)).await {
                 Ok(r) => r,
                 Err(_) => Err(format!("timed out after {STEP:?}")),
             };

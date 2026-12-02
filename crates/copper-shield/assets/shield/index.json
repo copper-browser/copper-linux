@@ -1,0 +1,866 @@
+{
+ "converter": "4.3.2",
+ "safari": 17,
+ "lists": [
+  {
+   "id": "ads",
+   "group": "ads",
+   "title": "EasyList + uBlock filters",
+   "lang": [],
+   "files": [
+    {
+     "file": "ads.json.xz",
+     "rules": 84134,
+     "sha": "19ff4a122f214d57",
+     "bytes": 16312908,
+     "packed": 1162524
+    }
+   ],
+   "source": 107112,
+   "errors": 2359,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "trackers",
+   "group": "trackers",
+   "title": "EasyPrivacy + uBlock privacy",
+   "lang": [],
+   "files": [
+    {
+     "file": "trackers.json.xz",
+     "rules": 68695,
+     "sha": "0e93ba06989af059",
+     "bytes": 8600983,
+     "packed": 605148
+    }
+   ],
+   "source": 58594,
+   "errors": 1021,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "cookies",
+   "group": "cookies",
+   "title": "EasyList Cookie + uBlock and AdGuard cookie notices",
+   "lang": [],
+   "files": [
+    {
+     "file": "cookies.json.xz",
+     "rules": 30848,
+     "sha": "17ad979d6b6fd3cd",
+     "bytes": 6827477,
+     "packed": 760060
+    }
+   ],
+   "source": 51477,
+   "errors": 485,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "alb-0",
+   "group": "regional",
+   "title": "Adblock List for Albania",
+   "lang": [
+    "sq"
+   ],
+   "files": [
+    {
+     "file": "alb-0.json.xz",
+     "rules": 163,
+     "sha": "77e2c1a207618980",
+     "bytes": 65125,
+     "packed": 4812
+    }
+   ],
+   "source": 305,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "ara-0",
+   "group": "regional",
+   "title": "Liste AR",
+   "lang": [
+    "ar",
+    "kab"
+   ],
+   "files": [
+    {
+     "file": "ara-0.json.xz",
+     "rules": 1250,
+     "sha": "4a5347c8447e1b13",
+     "bytes": 175908,
+     "packed": 21252
+    }
+   ],
+   "source": 1602,
+   "errors": 1,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "bgr-0",
+   "group": "regional",
+   "title": "Bulgarian Adblock list",
+   "lang": [
+    "bg",
+    "mk"
+   ],
+   "files": [
+    {
+     "file": "bgr-0.json.xz",
+     "rules": 893,
+     "sha": "099636992c0ecc54",
+     "bytes": 131993,
+     "packed": 15820
+    }
+   ],
+   "source": 1150,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "chn-0",
+   "group": "regional",
+   "title": "AdGuard Chinese (中文)",
+   "lang": [
+    "ug",
+    "zh"
+   ],
+   "files": [
+    {
+     "file": "chn-0.json.xz",
+     "rules": 15507,
+     "sha": "08eb6587760f1ed2",
+     "bytes": 2123139,
+     "packed": 200212
+    }
+   ],
+   "source": 20747,
+   "errors": 111,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "cze-0",
+   "group": "regional",
+   "title": "EasyList Czech and Slovak",
+   "lang": [
+    "cs",
+    "sk"
+   ],
+   "files": [
+    {
+     "file": "cze-0.json.xz",
+     "rules": 434,
+     "sha": "967aeaac1ad71007",
+     "bytes": 64404,
+     "packed": 7824
+    }
+   ],
+   "source": 731,
+   "errors": 9,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "deu-0",
+   "group": "regional",
+   "title": "EasyList Germany",
+   "lang": [
+    "de",
+    "dsb",
+    "hsb",
+    "lb",
+    "rm"
+   ],
+   "files": [
+    {
+     "file": "deu-0.json.xz",
+     "rules": 4064,
+     "sha": "baa9168671e59a3d",
+     "bytes": 758132,
+     "packed": 77656
+    }
+   ],
+   "source": 6047,
+   "errors": 10,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "est-0",
+   "group": "regional",
+   "title": "Eesti saitidele kohandatud filter",
+   "lang": [
+    "et"
+   ],
+   "files": [
+    {
+     "file": "est-0.json.xz",
+     "rules": 333,
+     "sha": "7e0afd6f935252ff",
+     "bytes": 46109,
+     "packed": 5016
+    }
+   ],
+   "source": 459,
+   "errors": 2,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "fin-0",
+   "group": "regional",
+   "title": "Adblock List for Finland",
+   "lang": [
+    "fi"
+   ],
+   "files": [
+    {
+     "file": "fin-0.json.xz",
+     "rules": 657,
+     "sha": "66942e53397126c5",
+     "bytes": 142087,
+     "packed": 19164
+    }
+   ],
+   "source": 1209,
+   "errors": 14,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "fra-0",
+   "group": "regional",
+   "title": "AdGuard Français",
+   "lang": [
+    "ar",
+    "br",
+    "ff",
+    "fr",
+    "kab",
+    "lb",
+    "oc",
+    "son"
+   ],
+   "files": [
+    {
+     "file": "fra-0.json.xz",
+     "rules": 12759,
+     "sha": "f0f358afe1d41c11",
+     "bytes": 2074708,
+     "packed": 158224
+    }
+   ],
+   "source": 16203,
+   "errors": 75,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "grc-0",
+   "group": "regional",
+   "title": "Greek AdBlock Filter",
+   "lang": [
+    "el"
+   ],
+   "files": [
+    {
+     "file": "grc-0.json.xz",
+     "rules": 696,
+     "sha": "16f266a4ff860136",
+     "bytes": 116558,
+     "packed": 15404
+    }
+   ],
+   "source": 1267,
+   "errors": 2,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "hrv-0",
+   "group": "regional",
+   "title": "Dandelion Sprout's Serbo-Croatian filters",
+   "lang": [
+    "bs",
+    "hr",
+    "sr"
+   ],
+   "files": [
+    {
+     "file": "hrv-0.json.xz",
+     "rules": 315,
+     "sha": "98bdc19ef8bfb244",
+     "bytes": 60556,
+     "packed": 7760
+    }
+   ],
+   "source": 507,
+   "errors": 2,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "hun-0",
+   "group": "regional",
+   "title": "hufilter",
+   "lang": [
+    "hu"
+   ],
+   "files": [
+    {
+     "file": "hun-0.json.xz",
+     "rules": 897,
+     "sha": "b526a80c9d471857",
+     "bytes": 162208,
+     "packed": 20092
+    }
+   ],
+   "source": 2016,
+   "errors": 3,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "idn-0",
+   "group": "regional",
+   "title": "ABPindo",
+   "lang": [
+    "id",
+    "ms"
+   ],
+   "files": [
+    {
+     "file": "idn-0.json.xz",
+     "rules": 5185,
+     "sha": "d57d131321e57616",
+     "bytes": 1345182,
+     "packed": 87472
+    }
+   ],
+   "source": 10373,
+   "errors": 19,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "ind-0",
+   "group": "regional",
+   "title": "IndianList",
+   "lang": [
+    "as",
+    "bn",
+    "gu",
+    "hi",
+    "kn",
+    "ml",
+    "mr",
+    "ne",
+    "pa",
+    "sat",
+    "si",
+    "ta",
+    "te"
+   ],
+   "files": [
+    {
+     "file": "ind-0.json.xz",
+     "rules": 9226,
+     "sha": "a027c16064dab808",
+     "bytes": 1606705,
+     "packed": 170680
+    }
+   ],
+   "source": 10741,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "irn-0",
+   "group": "regional",
+   "title": "فارسی (Persian)",
+   "lang": [
+    "fa",
+    "ps",
+    "tg"
+   ],
+   "files": [
+    {
+     "file": "irn-0.json.xz",
+     "rules": 1782,
+     "sha": "d9d7ef4eaeeb4d7d",
+     "bytes": 273960,
+     "packed": 24100
+    }
+   ],
+   "source": 2692,
+   "errors": 98,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "isl-0",
+   "group": "regional",
+   "title": "Icelandic ABP List",
+   "lang": [
+    "is"
+   ],
+   "files": [
+    {
+     "file": "isl-0.json.xz",
+     "rules": 43,
+     "sha": "36a91c576ff3ea6b",
+     "bytes": 6999,
+     "packed": 1400
+    }
+   ],
+   "source": 83,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "isr-0",
+   "group": "regional",
+   "title": "EasyList Hebrew",
+   "lang": [
+    "he"
+   ],
+   "files": [
+    {
+     "file": "isr-0.json.xz",
+     "rules": 808,
+     "sha": "bfdb31da17fdd7fe",
+     "bytes": 169295,
+     "packed": 19136
+    }
+   ],
+   "source": 1573,
+   "errors": 45,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "ita-0",
+   "group": "regional",
+   "title": "EasyList Italy",
+   "lang": [
+    "fur",
+    "it",
+    "lij",
+    "sc"
+   ],
+   "files": [
+    {
+     "file": "ita-0.json.xz",
+     "rules": 2890,
+     "sha": "1b6d9c9964caf4d3",
+     "bytes": 500722,
+     "packed": 58076
+    }
+   ],
+   "source": 4212,
+   "errors": 3,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "jpn-1",
+   "group": "regional",
+   "title": "AdGuard Japanese",
+   "lang": [
+    "ja"
+   ],
+   "files": [
+    {
+     "file": "jpn-1.json.xz",
+     "rules": 6472,
+     "sha": "82d977d13a657374",
+     "bytes": 1333793,
+     "packed": 160700
+    }
+   ],
+   "source": 12331,
+   "errors": 117,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "kor-1",
+   "group": "regional",
+   "title": "한국어 (Korean)",
+   "lang": [
+    "ko"
+   ],
+   "files": [
+    {
+     "file": "kor-1.json.xz",
+     "rules": 1,
+     "sha": "11d5073d92585c6f",
+     "bytes": 183,
+     "packed": 220
+    }
+   ],
+   "source": 228,
+   "errors": 1,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "ltu-0",
+   "group": "regional",
+   "title": "EasyList Lithuania",
+   "lang": [
+    "lt"
+   ],
+   "files": [
+    {
+     "file": "ltu-0.json.xz",
+     "rules": 920,
+     "sha": "d0e15a84da763675",
+     "bytes": 142945,
+     "packed": 19084
+    }
+   ],
+   "source": 1197,
+   "errors": 4,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "lva-0",
+   "group": "regional",
+   "title": "Latvian List",
+   "lang": [
+    "lv"
+   ],
+   "files": [
+    {
+     "file": "lva-0.json.xz",
+     "rules": 271,
+     "sha": "e8b54ef9954f00da",
+     "bytes": 40096,
+     "packed": 5580
+    }
+   ],
+   "source": 430,
+   "errors": 3,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "mkd-0",
+   "group": "regional",
+   "title": "Macedonian adBlock Filters",
+   "lang": [
+    "mk"
+   ],
+   "files": [
+    {
+     "file": "mkd-0.json.xz",
+     "rules": 458,
+     "sha": "45e0005aee134ed4",
+     "bytes": 105318,
+     "packed": 24848
+    }
+   ],
+   "source": 816,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "nld-0",
+   "group": "regional",
+   "title": "AdGuard Dutch",
+   "lang": [
+    "af",
+    "fy",
+    "nl"
+   ],
+   "files": [
+    {
+     "file": "nld-0.json.xz",
+     "rules": 1299,
+     "sha": "42e57ea68d90a785",
+     "bytes": 223302,
+     "packed": 25972
+    }
+   ],
+   "source": 1971,
+   "errors": 8,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "nor-0",
+   "group": "regional",
+   "title": "Dandelion Sprouts nordiske filtre",
+   "lang": [
+    "nb",
+    "nn",
+    "no",
+    "da",
+    "is"
+   ],
+   "files": [
+    {
+     "file": "nor-0.json.xz",
+     "rules": 2127,
+     "sha": "c4f796459ca6490c",
+     "bytes": 1244105,
+     "packed": 54972
+    }
+   ],
+   "source": 2872,
+   "errors": 33,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "pol-0",
+   "group": "regional",
+   "title": "Oficjalne Polskie Filtry do uBlocka Origin",
+   "lang": [
+    "szl",
+    "pl"
+   ],
+   "files": [
+    {
+     "file": "pol-0.json.xz",
+     "rules": 3965,
+     "sha": "97b6edf4219f5937",
+     "bytes": 767818,
+     "packed": 96264
+    }
+   ],
+   "source": 5989,
+   "errors": 77,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "pol-3",
+   "group": "regional",
+   "title": "CERT.PL's Warning List",
+   "lang": [
+    "szl",
+    "pl"
+   ],
+   "files": [
+    {
+     "file": "pol-3.json.xz",
+     "rules": 23176,
+     "sha": "e7521fbc7eb77743",
+     "bytes": 1864756,
+     "packed": 165052
+    }
+   ],
+   "source": 23176,
+   "errors": 0,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "rou-1",
+   "group": "regional",
+   "title": "Romanian Ad (ROad) Block List Light",
+   "lang": [
+    "ro"
+   ],
+   "files": [
+    {
+     "file": "rou-1.json.xz",
+     "rules": 1147,
+     "sha": "52dc35507b2bd4e9",
+     "bytes": 204135,
+     "packed": 22816
+    }
+   ],
+   "source": 1992,
+   "errors": 10,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "rus-0",
+   "group": "regional",
+   "title": "RU AdList",
+   "lang": [
+    "be",
+    "kk",
+    "tt",
+    "ru",
+    "uz"
+   ],
+   "files": [
+    {
+     "file": "rus-0.json.xz",
+     "rules": 24607,
+     "sha": "9305566a9e917187",
+     "bytes": 3807138,
+     "packed": 319308
+    }
+   ],
+   "source": 32370,
+   "errors": 263,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "spa-0",
+   "group": "regional",
+   "title": "EasyList Spanish",
+   "lang": [
+    "an",
+    "ast",
+    "ca",
+    "cak",
+    "es",
+    "eu",
+    "gl",
+    "gn",
+    "trs",
+    "quz"
+   ],
+   "files": [
+    {
+     "file": "spa-0.json.xz",
+     "rules": 1783,
+     "sha": "74bf1b0d70b0270d",
+     "bytes": 330792,
+     "packed": 39144
+    }
+   ],
+   "source": 2657,
+   "errors": 8,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "spa-1",
+   "group": "regional",
+   "title": "AdGuard Spanish/Portuguese",
+   "lang": [
+    "an",
+    "ast",
+    "ca",
+    "cak",
+    "es",
+    "eu",
+    "gl",
+    "gn",
+    "trs",
+    "pt",
+    "quz"
+   ],
+   "files": [
+    {
+     "file": "spa-1.json.xz",
+     "rules": 3003,
+     "sha": "c9e0688261837c7e",
+     "bytes": 666519,
+     "packed": 74772
+    }
+   ],
+   "source": 5739,
+   "errors": 85,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "svn-0",
+   "group": "regional",
+   "title": "Slovenian List",
+   "lang": [
+    "sl"
+   ],
+   "files": [
+    {
+     "file": "svn-0.json.xz",
+     "rules": 280,
+     "sha": "5e67120f0e7c61f1",
+     "bytes": 46255,
+     "packed": 6700
+    }
+   ],
+   "source": 506,
+   "errors": 1,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "swe-1",
+   "group": "regional",
+   "title": "Frellwit's Swedish Filter",
+   "lang": [
+    "sv"
+   ],
+   "files": [
+    {
+     "file": "swe-1.json.xz",
+     "rules": 2732,
+     "sha": "cca5ffd6040fe231",
+     "bytes": 460860,
+     "packed": 57868
+    }
+   ],
+   "source": 3792,
+   "errors": 33,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "tha-0",
+   "group": "regional",
+   "title": "EasyList Thailand",
+   "lang": [
+    "th"
+   ],
+   "files": [
+    {
+     "file": "tha-0.json.xz",
+     "rules": 997,
+     "sha": "b8735b8b8aa12360",
+     "bytes": 127453,
+     "packed": 13928
+    }
+   ],
+   "source": 1389,
+   "errors": 2,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "tur-0",
+   "group": "regional",
+   "title": "AdGuard Turkish",
+   "lang": [
+    "tr"
+   ],
+   "files": [
+    {
+     "file": "tur-0.json.xz",
+     "rules": 3727,
+     "sha": "14c02be017e07bf3",
+     "bytes": 1235224,
+     "packed": 96324
+    }
+   ],
+   "source": 6849,
+   "errors": 504,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "ukr-0",
+   "group": "regional",
+   "title": "AdGuard Ukrainian",
+   "lang": [
+    "uk"
+   ],
+   "files": [
+    {
+     "file": "ukr-0.json.xz",
+     "rules": 4289,
+     "sha": "a48d66e9aa47bdf8",
+     "bytes": 1145615,
+     "packed": 58820
+    }
+   ],
+   "source": 5542,
+   "errors": 46,
+   "fetched": "2026-11-25"
+  },
+  {
+   "id": "vie-1",
+   "group": "regional",
+   "title": "ABPVN List",
+   "lang": [
+    "vi"
+   ],
+   "files": [
+    {
+     "file": "vie-1.json.xz",
+     "rules": 734,
+     "sha": "ecee4f5331cb8e62",
+     "bytes": 120697,
+     "packed": 15432
+    }
+   ],
+   "source": 1190,
+   "errors": 14,
+   "fetched": "2026-11-25"
+  }
+ ]
+}

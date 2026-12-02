@@ -71,10 +71,14 @@
     return referenced || e.getAttribute('aria-label') ||
       [...(e.labels||[])].map(l=>name(l,seen)).filter(Boolean).join(' ') ||
       (['button','submit','reset'].includes(e.type) ? e.value : '') || e.getAttribute('alt') ||
-      (e.tagName==='INPUT' ? '' : [...e.childNodes].map(n=>n.nodeType===3 ? n.textContent :
+      (['INPUT','SELECT'].includes(e.tagName) ? '' : [...e.childNodes].map(n=>n.nodeType===3 ? n.textContent :
         n.nodeType===1 && n.getAttribute('aria-hidden')!=='true' ? name(n,seen) : '').join(' ').trim()) ||
       e.getAttribute('title') || e.getAttribute('placeholder') || '';
   };
+  // The name Jev is sent: one space for each run of the page's indentation. Labels are paid
+  // per decision (twice, table and target head) and a select's name rides on each option;
+  // a select never takes its name from its options (ARIA), else n options carried n² words.
+  const said = e => name(e).replace(/\s+/g,' ').trim();
   const roles=['button','link','checkbox','radio','switch','tab','menuitem','menuitemradio',
     'option','gridcell','combobox','textbox','searchbox','spinbutton'];
   const selector='a[href],button,input,textarea,select,summary,[contenteditable="true"],'+
@@ -187,7 +191,7 @@
         continue;
       }
       if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
-      const base={node:identity(e),role:rname,label:name(e)||rname,
+      const base={node:identity(e),role:rname,label:said(e)||rname,
         rect:{x:r.x,y:r.y,w:r.width,h:r.height}};
       // Where a link goes (two links there are one choice) and whether a
       // button sends its form (never twice without the page answering).
@@ -293,7 +297,7 @@
       }
       for (const it of chosen) {
         const e=it.o.e, r=it.o.r;
-        actions.push({node:identity(e),role:'link',label:name(e)||e.textContent.trim().slice(0,90)||'link',
+        actions.push({node:identity(e),role:'link',label:said(e)||e.textContent.trim().slice(0,90)||'link',
           rect:{x:r.x,y:r.y,w:r.width,h:r.height},kind:'click',value:'',offscreen:r.y<0?'above':'below',href:e.href.split('#')[0]});
         guards[identity(e)]=cache.guard(e);
       }

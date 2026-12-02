@@ -181,6 +181,21 @@ impl<P: Platform> Host for AppHost<P> {
         id
     }
 
+    fn open_read_tab(&self, url: &str) -> TabId {
+        let Some(shell) = self.shell() else {
+            return TabId::new();
+        };
+        let id = shell.open(
+            url,
+            crate::shell::OpenTab {
+                at_end: true,
+                ..Default::default()
+            },
+        );
+        super::READING.with_borrow_mut(|r| r.insert(id.clone()));
+        id
+    }
+
     fn open_private_tab(&self, url: &str) -> TabId {
         let Some(shell) = self.shell() else {
             return TabId::new();
@@ -203,7 +218,14 @@ impl<P: Platform> Host for AppHost<P> {
     fn close_tab(&self, id: &TabId) {
         if let Some(shell) = self.shell() {
             self.app.release(&shell, id);
+            let before = shell.browser().closed_tabs().len();
             shell.close(id);
+            // A read tab is not on the reopen list (Mac `Browser.reopens`).
+            if super::READING.with_borrow_mut(|r| r.remove(id))
+                && shell.browser().closed_tabs().len() > before
+            {
+                shell.with_browser(|b| b.forget_newest_closed());
+            }
         }
     }
 

@@ -254,6 +254,53 @@ impl<P: Platform> Shell<P> {
         Some(page)
     }
 
+    /// A page outside the row (Little Copper's, Peek's: Mac `Spaces.building`)
+    /// in `space`'s cookie jar (`None`, or a space since deleted: the one in
+    /// front). Not in the session; [`Shell::bring_in`] makes it a tab.
+    pub fn loose_page(&self, space: Option<&str>) -> Option<PageOf<P>> {
+        let profile = {
+            let b = self.browser();
+            let space = space
+                .and_then(|s| b.space(s))
+                .unwrap_or_else(|| b.current_space());
+            space.profile.clone()
+        };
+        let profile = match self
+            .engine()
+            .profile(&profile_id(profile.as_deref()), false)
+        {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!(error = %e, "profile unavailable; using the default");
+                self.engine().profile(&profile_id(None), false).ok()?
+            }
+        };
+        self.0.downloads.attach(self, &profile);
+        Some(self.engine().new_page(&profile, page_options()))
+    }
+
+    /// A page made outside the row ([`Shell::loose_page`]) joins it as a tab
+    /// right after the one in front, in `space` (default: the current one):
+    /// the same page, nothing loaded again (Mac `Browser.bringIn`).
+    pub fn bring_in(&self, page: PageOf<P>, space: Option<String>, foreground: bool) -> TabId {
+        let url = page.url().unwrap_or_default();
+        let title = page.title().unwrap_or_default();
+        let id = self.open(
+            &url,
+            crate::shell::OpenTab {
+                title,
+                space,
+                after: self.active_id(),
+                ..Default::default()
+            },
+        );
+        self.adopt_page(&id, page, None, false);
+        if foreground {
+            self.select(&id);
+        }
+        id
+    }
+
     /// The engine profile (cookie jar) tab `id` uses.
     pub fn tab_profile(&self, id: &TabId) -> Option<crate::ProfileOf<P>> {
         let (private, profile) = {
@@ -468,6 +515,8 @@ impl<P: Platform> Shell<P> {
                 }
             }
             PageEvent::Load(state) => self.on_load(id, slot, state, active),
+            // A read tab opens no window (Mac `Read.refusal`).
+            PageEvent::NewWindow(_) if crate::agents::reading(id) => {}
             PageEvent::NewWindow(req) => {
                 let Some(url) = req.url.filter(|u| !u.is_empty() && u != "about:blank") else {
                     return;
@@ -528,6 +577,7 @@ impl<P: Platform> Shell<P> {
             }
             PageEvent::AudioPlaying(on) => {
                 slot.audio.set(on);
+                crate::miniplayer::heard(self, id, on);
                 self.view().refresh(self, &Refresh::tab(id));
             }
             PageEvent::Download(d) => {
@@ -536,7 +586,10 @@ impl<P: Platform> Shell<P> {
                     copper_engine::DownloadState::Finished { .. }
                         | copper_engine::DownloadState::Failed { .. }
                 );
-                if going {
+                if going && crate::agents::reading(id) {
+                    // A read saves nothing (Mac `Read.refusal`).
+                    self.downloads().cancel_engine(d.id);
+                } else if going {
                     if slot.downloads.borrow_mut().insert(d.id) {
                         let tabs = std::iter::once(id.clone()).chain(self.opener_of(id));
                         self.downloads().attribute(d.id, tabs.collect());

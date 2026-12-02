@@ -280,6 +280,27 @@ impl Page for FakePage {
                 Script::JevCovered => json!([]),
                 Script::Due => json!(world.borrow().due),
                 Script::JevSettle => json!(true),
+                // browser_read: every page loaded and quiet; a "check" page is a human check.
+                Script::ReadLook | Script::ReadCapture => {
+                    let url = world
+                        .borrow()
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab)
+                        .and_then(|t| t.url.clone())
+                        .unwrap_or_default();
+                    let title = if url.contains("check") {
+                        "Just a moment..."
+                    } else {
+                        "Example Domain"
+                    };
+                    json!({
+                        "href": url, "state": "complete", "title": title, "html": true, "quiet": 900,
+                        "doc": format!("doc-{}", tab.short()),
+                        "text": format!("Text of {url}"),
+                        "links": [["Next page", "https://next.example/2"]],
+                    })
+                }
                 _ => Value::Null,
             })
         }
@@ -728,12 +749,48 @@ async fn tools_list_is_the_mac_catalogue_minus_voice() {
             // catalogue and the browser-state tools, then 28197 with the page
             // tools browser_handle_dialog, _file_upload, _pdf_save,
             // _network_requests, _cookies and _permissions, then 28293 with
-            // jev_run's private and the verify and submit strategies, 2026-11-24).
+            // jev_run's private and the verify and submit strategies, 2026-11-24;
+            // 29231 with browser_read and jev_run's research-speed text and
+            // seconds, its expert knobs listed bare, Copper#231, 2026-12-02).
             let all: Vec<Value> = mac.values().cloned().collect();
             let wire = copper_pagejs::render::compact_json(
                 &json!({"jsonrpc": "2.0", "id": 2, "result": {"tools": all}}),
             );
-            assert_eq!(wire.len(), 28293);
+            assert_eq!(wire.len(), 29231);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn browser_read_reads_pages_in_tabs_of_its_own() {
+    // Mac `BrowserReadTests` end to end (Copper#231): each address in a
+    // background tab of its own, read once it is ready, the tabs closed
+    // after, the user's tab untouched; a human check reported, not answered.
+    local()
+        .run_until(async {
+            let r = start(false);
+            let port = r.server.port;
+            let before = r.host.0.borrow().tabs.len();
+            let active = r.host.0.borrow().active.clone();
+            let (text, error) = tool(
+                port,
+                "browser_read",
+                json!({"urls": ["https://a.example/x", "b.example/check"]}),
+            )
+            .await;
+            assert!(!error, "{text}");
+            assert!(
+                text.starts_with("browser_read: 2 pages in ") && text.contains("(1 ok, 1 blocked); tabs closed."),
+                "{text}"
+            );
+            assert!(text.contains("[1] ok · https://a.example/x · \"Example Domain\"\nText of https://a.example/x\n\nLinks:\n- [Next page](https://next.example/2)"), "{text}");
+            assert!(text.contains("[2] blocked · https://b.example/check · \"Just a moment...\" — a human check (just a moment); not clicked"), "{text}");
+            let w = r.host.0.borrow();
+            assert_eq!(w.tabs.len(), before, "the read tabs are closed");
+            assert_eq!(w.active, active, "the user's tab is not changed");
+            assert!(w.opened_foreground.iter().all(|f| !f));
+            let reads = w.calls.iter().filter(|c| c.1 == "page/read_capture.js").count();
+            assert!(reads >= 2, "{reads}");
         })
         .await;
 }
@@ -945,11 +1002,13 @@ async fn initialize_session_and_notifications() {
             assert_eq!(result["serverInfo"], json!({"name": "copper", "version": "1.0.test"}));
             assert_eq!(result["capabilities"], json!({"tools": {"listChanged": false}, "resources": {}, "prompts": {}}));
             let mac: Value = serde_json::from_str(include_str!("../../../fixtures/mac/mcp-initialize.json")).unwrap();
-            // Linux has no new-password autofill, so not that clause.
+            // Linux has no new-password autofill, so not that clause, and
+            // a timed-out jev_run here does not carry on.
             assert!(mac["result"]["instructions"]
                 .as_str()
                 .unwrap()
                 .replacen("; for a new or changed password call it with kind new-password", "", 1)
+                .replacen("; the same goal again (same url or none) carries on", "", 1)
                 .starts_with(result["instructions"].as_str().unwrap()));
 
             let mut with_session = authed();
