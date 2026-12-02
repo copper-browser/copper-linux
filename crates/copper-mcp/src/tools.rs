@@ -818,6 +818,53 @@ impl<H: Host> Mcp<H> {
         args: &Map<String, Value>,
     ) -> Result<Vec<Content>, Failure> {
         let ask = ShotArgs::parse(args).map_err(Failure)?;
+        if ask.viewport.is_none() && ask.dark.is_none() {
+            return self.shoot(page, id, &ask, None).await;
+        }
+        // `copper shot --size/--scheme` (Mac Copper#203): the page laid out
+        // at that viewport and seeing that scheme for this picture alone,
+        // then put back as it was, its scroll too.
+        let zoom = page.zoom().max(0.01);
+        let view = ask
+            .viewport
+            .map(|(w, h)| ((w * zoom).round(), (h * zoom).round()));
+        let scrolled = page
+            .call_async("return [scrollX, scrollY];", None)
+            .await
+            .ok();
+        page.pose(view, ask.dark).await.map_err(Failure)?;
+        if let Some(dark) = ask.dark {
+            // Until the page's media queries say so (a second at most).
+            let query = "return matchMedia('(prefers-color-scheme: dark)').matches;";
+            for _ in 0..50 {
+                if page.call_async(query, None).await.ok() == Some(Value::Bool(dark)) {
+                    break;
+                }
+                self.host.sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let shot = self.shoot(page, id, &ask, view).await;
+        let _ = page.pose(None, None).await;
+        if let Some(Value::Array(xy)) = scrolled {
+            let n = |i: usize| xy.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+            let back = format!(
+                "window.scrollTo({{ left: {}, top: {}, behavior: 'instant' }}); return true;",
+                n(0),
+                n(1)
+            );
+            let _ = page.call_async(&back, None).await;
+        }
+        shot
+    }
+
+    /// [`Self::screenshot`] with the view as it is, or held at `view` (DIPs).
+    async fn shoot(
+        &self,
+        page: &H::Page,
+        id: &TabId,
+        ask: &ShotArgs,
+        view: Option<(f64, f64)>,
+    ) -> Result<Vec<Content>, Failure> {
         let zoom = page.zoom().max(0.01);
         let target = match &ask.subject {
             Subject::Ref(r) => Some(Locator::Ref(r.clone())),
@@ -836,7 +883,7 @@ impl<H: Host> Mcp<H> {
             }
             None => None,
         };
-        let (vw, vh) = page.view_size();
+        let (vw, vh) = view.unwrap_or_else(|| page.view_size());
         let viewport = (vw / zoom, vh / zoom);
         // The page's size and scroll: for an element and anything fullPage.
         let metrics = if element.is_some() || ask.full_page {
@@ -854,7 +901,7 @@ impl<H: Host> Mcp<H> {
             scroll: metrics.map_or((0.0, 0.0), |m| (m.x, m.y)),
         };
         let label = target.as_ref().map(Locator::script).unwrap_or_default();
-        let plan = screenshot::plan(&ask, &geometry, element, &label).map_err(Failure)?;
+        let plan = screenshot::plan(ask, &geometry, element, &label).map_err(Failure)?;
         let first = screenshot::fit(plan.rect.width, plan.rect.height, ask.scale);
         // Secret redaction: a picture can't be scrubbed after it is taken, so
         // what shows a secret Copper filled is masked for the capture.
