@@ -327,7 +327,11 @@ impl<P: Platform> Shell<P> {
                 .unzip()
         };
         let mut plan = Vec::new();
-        if !local && let Some(text) = self.ask(question(&titles, &hosts, &existing)).await {
+        if !local
+            && let Some(text) = self
+                .ask(INSTRUCTIONS, question(&titles, &hosts, &existing), true)
+                .await
+        {
             plan = parse(&intelligence::json_in(&text), ids.len(), &existing);
         }
         let by_model = !plan.is_empty();
@@ -374,22 +378,26 @@ impl<P: Platform> Shell<P> {
     /// router or the Claude account, `Router.ask`): the reply's text, or
     /// `None` when there is no model, it failed or it took longer than
     /// [`PATIENCE`].
-    async fn ask(&self, user: String) -> Option<String> {
+    /// `system` is what the model is told; `busy` shows "Tidying…" while it
+    /// thinks.
+    pub(crate) async fn ask(
+        &self,
+        system: &'static str,
+        user: String,
+        busy: bool,
+    ) -> Option<String> {
         let claude = crate::claude::ready(self.store());
         let eff = Effective::new(&intelligence::read_files(self.store()), claude);
         if !eff.model_ready() {
             return None;
         }
         let model = intelligence::model(&eff.keys, Some(&eff.keys.text_model));
-        self.set_busy(true);
+        if busy {
+            self.set_busy(true);
+        }
         let call = if eff.keys.lane == Lane::Claude {
-            let asked = crate::claude::account(self.store()).ask(
-                INSTRUCTIONS,
-                &user,
-                &model,
-                600,
-                PATIENCE,
-            );
+            let asked =
+                crate::claude::account(self.store()).ask(system, &user, &model, 600, PATIENCE);
             crate::cloud::spawn(async move {
                 let asked = async { asked.await.map(|(text, _)| text).map_err(|f| f.text()) };
                 tokio::time::timeout(PATIENCE, asked).await
@@ -402,23 +410,17 @@ impl<P: Platform> Shell<P> {
             let keys = eff.keys;
             crate::cloud::spawn(async move {
                 let asked = async {
-                    intelligence::router_ask(
-                        &net,
-                        &keys,
-                        &model,
-                        INSTRUCTIONS,
-                        &user,
-                        PATIENCE,
-                        600,
-                    )
-                    .await
-                    .map(|reply| reply.text)
+                    intelligence::router_ask(&net, &keys, &model, system, &user, PATIENCE, 600)
+                        .await
+                        .map(|reply| reply.text)
                 };
                 tokio::time::timeout(PATIENCE, asked).await
             })
         };
         let answer = call.await;
-        self.set_busy(false);
+        if busy {
+            self.set_busy(false);
+        }
         match answer {
             Ok(Ok(Ok(text))) => Some(text),
             Ok(Ok(Err(e))) => {
