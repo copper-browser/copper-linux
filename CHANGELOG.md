@@ -7,6 +7,26 @@ release dates.
 
 ### Added
 
+- **Recently Cleaned and Clean Up (Ctrl+Alt+K).** What the Today sweep, Clear
+  and the new Clean Up Tabs (Ctrl+Alt+K, also in Ctrl+K) close is kept for a
+  week, at most 100 a space, in `cleaned.json` (the Mac's file); private tabs
+  never. Clear's Undo takes its entries back out. Copper for Windows lists
+  them at the foot of Today; here only Clean Up has a key so far
+  (copper-shell-core `cleaned`; copper-browser/Copper#210).
+- **Drop a tab onto a tab to make a folder.** In a column that draws folders,
+  the middle of a top-level Saved row folds the two into a new folder named
+  by their site, or by the configured model for two sites; plus the shared
+  folder operations Rename (children follow), Colour, Ungroup, Close Tabs in
+  Group, New Group from Tab and Move to Folder (copper-shell-core `sidedrop`,
+  `agents::groups`; copper-browser/Copper#210).
+- **Live folders and shared folders, shared code.** A GitHub live folder (your
+  open pull requests and review requests, refreshed every 5 minutes, unread
+  dots, token in the credential store or `gh auth token`, `live-folders.json`)
+  and shared folders (a Saved folder synced through any directory that
+  syncs, the Mac's sealed `.cps` files, invite link and 24 words,
+  `shared-folders.json`), with their timers. Copper for Windows draws them;
+  Linux has no UI for them yet (copper-shell-core `live_folders`,
+  `shared_folders`; copper-browser/Copper#226).
 - **Search engines, sums, `.new` shortcuts and !bangs in the field.**
   Settings › General's engine list is the Mac's: Google, DuckDuckGo, Bing,
   Kagi, Perplexity, Ecosia and Brave Search (`search.engine`; Startpage

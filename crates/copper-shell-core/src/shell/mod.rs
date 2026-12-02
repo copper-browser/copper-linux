@@ -923,9 +923,13 @@ impl<P: Platform> Shell<P> {
     /// that place.
     pub fn drop_at_spot(&self, dragged: &TabId, spot: &crate::sidedrop::Spot) {
         let groups = crate::agents::groups::all(self);
-        self.with_browser(|b| {
+        let onto = match &spot.anchor {
+            crate::sidedrop::Anchor::Onto(other) if other != dragged => Some(other.clone()),
+            _ => None,
+        };
+        let folds = self.with_browser(|b| {
             let Some(private) = b.tab(dragged).map(|t| t.private) else {
-                return;
+                return false;
             };
             let row: Vec<(TabId, bool)> = b
                 .row(b.current_space_id())
@@ -941,7 +945,12 @@ impl<P: Platform> Shell<P> {
             let group = spot.group.as_deref().filter(|_| !(private && spot.saved));
             b.set_group(dragged, group);
             b.move_tab(dragged, at);
+            !private
         });
+        // A tab onto a tab makes a folder of both (Mac #210).
+        if let Some(other) = onto.filter(|o| folds && self.browser().tab(o).is_some()) {
+            crate::agents::groups::fold(self, dragged, &other);
+        }
     }
 
     /// A drag let go on a section's head (Saved: kept, at the top; Today:
@@ -1191,6 +1200,12 @@ impl<P: Platform> Shell<P> {
         let Some(hours) = self.settings().archive_after().hours() else {
             return 0;
         };
+        self.sweep_today(hours)
+    }
+
+    /// Close the current space's Today rows not looked at for `hours`, each
+    /// kept a week in Recently Cleaned ([`crate::cleaned`]).
+    pub fn sweep_today(&self, hours: f64) -> usize {
         let now = UnixTime::now();
         let stale: Vec<TabId> = {
             let b = self.browser();
@@ -1201,6 +1216,8 @@ impl<P: Platform> Shell<P> {
                 .map(|t| t.id.clone())
                 .collect()
         };
+        let space = self.browser().current_space_id().to_string();
+        self.add_cleaned(&stale, &space);
         for id in &stale {
             self.close(id);
         }
@@ -1232,6 +1249,8 @@ impl<P: Platform> Shell<P> {
             if !events.is_empty() {
                 self.apply_events(&events);
                 self.pins_changed();
+                // A shared folder's edits go out soon (Mac: 3 s after an edit).
+                self.schedule_shared_folders(3.0);
             }
             if !self.0.again.get() {
                 break;
@@ -1496,6 +1515,31 @@ impl<P: Platform> Shell<P> {
                 let Some(s) = weak.upgrade() else { break };
                 s.archive_today();
                 wait = crate::archive::EVERY;
+            }
+        });
+        self.0.timers.borrow_mut().push(t);
+
+        // Live folders: soon after launch, then every five minutes (Mac
+        // `LiveFolders.start`).
+        let weak = self.downgrade();
+        let t = crate::main_loop::spawn::<P::Loop>(async move {
+            let mut wait = std::time::Duration::from_secs(3);
+            loop {
+                P::Loop::sleep(wait).await;
+                let Some(s) = weak.upgrade() else { break };
+                s.refresh_live_folders(false).await;
+                wait = crate::live_folders::EVERY;
+            }
+        });
+        self.0.timers.borrow_mut().push(t);
+
+        // Shared folders: a cycle every 20 s (Mac `SharedFolders.start`).
+        let weak = self.downgrade();
+        let t = crate::main_loop::spawn::<P::Loop>(async move {
+            loop {
+                P::Loop::sleep(crate::shared_folders::EVERY).await;
+                let Some(s) = weak.upgrade() else { break };
+                s.sync_shared_folders();
             }
         });
         self.0.timers.borrow_mut().push(t);

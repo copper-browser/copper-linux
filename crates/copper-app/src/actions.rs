@@ -228,6 +228,10 @@ pub fn register_core(shell: &Shell) {
     register_action(shell, "undo-clear", &[], |s| {
         s.undo_clear();
     });
+    // Mac ⌥⌘K: the Today sweep now, into Recently Cleaned.
+    register_action(shell, "clean-up", &["<Control><Alt>k"], |s| {
+        s.clean_up();
+    });
     register_action(shell, "next-tab", &["<Control>Page_Down"], |s| {
         s.cycle_tab(true)
     });
@@ -538,6 +542,15 @@ pub fn register_core(shell: &Shell) {
         })
         .shortcut("Ctrl+Shift+K")
         .when(|s| !s.clearable_tabs().is_empty()),
+        Command::new(
+            "clean-up",
+            "Clean Up Tabs",
+            "edit-clear-all-symbolic",
+            |s| {
+                s.clean_up();
+            },
+        )
+        .shortcut("Ctrl+Alt+K"),
         Command::new("pin-tab", "Pin or Unpin Tab", "view-pin-symbolic", |s| {
             with_active(s, |s, id| s.toggle_pin(id))
         })

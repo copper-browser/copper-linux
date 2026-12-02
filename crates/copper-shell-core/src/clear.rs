@@ -66,6 +66,8 @@ struct Pending<I> {
     cleared: Cleared,
     icons: HashMap<TabId, I>,
     until: Instant,
+    /// The Recently Cleaned entries the clear made, gone again on Undo.
+    kept: Vec<String>,
 }
 
 thread_local! {
@@ -126,7 +128,11 @@ impl<P: Platform> Shell<P> {
                 .filter_map(|id| Some((id.clone(), f.get(id)?.clone())))
                 .collect()
         };
+        let space = self.browser().current_space_id().to_string();
+        // Kept a week past the Undo (Recently Cleaned).
+        let kept = self.add_cleaned(&ids, &space);
         let Some(cleared) = self.with_browser(|b| b.clear_tabs(&ids)) else {
+            self.drop_cleaned(&kept);
             return 0;
         };
         let count = cleared.len();
@@ -136,6 +142,7 @@ impl<P: Platform> Shell<P> {
                 cleared,
                 icons,
                 until: Instant::now() + UNDO_FOR,
+                kept,
             }))
         });
         count
@@ -165,6 +172,7 @@ impl<P: Platform> Shell<P> {
         if p.until <= Instant::now() {
             return 0;
         }
+        self.drop_cleaned(&p.kept);
         self.favicons().borrow_mut().extend(p.icons);
         let back = self.with_browser(|b| b.undo_clear(p.cleared));
         tracing::info!(back, "clear undone");
