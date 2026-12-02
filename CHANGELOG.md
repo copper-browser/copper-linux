@@ -18,7 +18,6 @@ release dates.
   `Shell::bring_in` let a page made outside the row (Little Copper's,
   Peek's) become a tab without loading again. Used by Copper for Windows;
   not wired into the Linux window yet (copper-browser/Copper#208).
-
 - **What's New, the mini player and Float the Video, shared.**
   copper-shell-core `updatenews` shows a card once, on the first launch of a
   newer version (`whatsnew.seen`, the Mac's key); `miniplayer` is the
