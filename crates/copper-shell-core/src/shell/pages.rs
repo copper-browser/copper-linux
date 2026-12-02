@@ -265,7 +265,10 @@ impl<P: Platform> Shell<P> {
                 .unwrap_or_else(|| b.current_space());
             space.profile.clone()
         };
-        let profile = match self.engine().profile(&profile_id(profile.as_deref()), false) {
+        let profile = match self
+            .engine()
+            .profile(&profile_id(profile.as_deref()), false)
+        {
             Ok(p) => p,
             Err(e) => {
                 tracing::error!(error = %e, "profile unavailable; using the default");

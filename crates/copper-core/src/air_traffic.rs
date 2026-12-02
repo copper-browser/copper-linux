@@ -159,7 +159,13 @@ impl Book {
     /// Rules from elsewhere (Arc's, on a move in), after the ones already
     /// here; one already kept (same app and site) is not added twice.
     pub fn adopt(&mut self, rules: Vec<Rule>) {
-        let key = |r: &Rule| format!("{}|{}", r.app.as_deref().unwrap_or(""), r.site.to_lowercase());
+        let key = |r: &Rule| {
+            format!(
+                "{}|{}",
+                r.app.as_deref().unwrap_or(""),
+                r.site.to_lowercase()
+            )
+        };
         let mut known: std::collections::HashSet<String> = self.rules.iter().map(key).collect();
         for rule in rules {
             if known.insert(key(&rule)) {
@@ -208,7 +214,11 @@ pub fn site_matches(pattern: &str, url: &url::Url) -> bool {
             want = rest.to_string();
         }
     }
-    let Some(host) = url.host_str().map(str::to_lowercase).filter(|h| !h.is_empty()) else {
+    let Some(host) = url
+        .host_str()
+        .map(str::to_lowercase)
+        .filter(|h| !h.is_empty())
+    else {
         return false;
     };
     let host = host.strip_prefix("www.").unwrap_or(&host);
@@ -337,10 +347,19 @@ mod tests {
     fn a_host_takes_its_subdomains_and_www() {
         assert!(site_matches("github.com", &url("https://github.com/x")));
         assert!(site_matches("github.com", &url("https://www.github.com/")));
-        assert!(site_matches("github.com", &url("https://gist.github.com/a")));
-        assert!(site_matches("https://GitHub.com", &url("https://github.com/x")));
+        assert!(site_matches(
+            "github.com",
+            &url("https://gist.github.com/a")
+        ));
+        assert!(site_matches(
+            "https://GitHub.com",
+            &url("https://github.com/x")
+        ));
         assert!(!site_matches("github.com", &url("https://notgithub.com/")));
-        assert!(!site_matches("github.com", &url("https://github.com.evil.io/")));
+        assert!(!site_matches(
+            "github.com",
+            &url("https://github.com.evil.io/")
+        ));
     }
 
     #[test]
@@ -361,14 +380,23 @@ mod tests {
 
     #[test]
     fn stars_match_any_run() {
-        assert!(site_matches("*.google.com", &url("https://maps.google.com/x")));
+        assert!(site_matches(
+            "*.google.com",
+            &url("https://maps.google.com/x")
+        ));
         assert!(!site_matches("*.google.com", &url("https://google.com/")));
         assert!(site_matches(
             "*google.com/maps*",
             &url("https://www.google.com/maps/place/x")
         ));
-        assert!(site_matches("*/pull/*", &url("https://github.com/a/b/pull/12")));
-        assert!(!site_matches("*/pull/*", &url("https://github.com/a/b/issues/12")));
+        assert!(site_matches(
+            "*/pull/*",
+            &url("https://github.com/a/b/pull/12")
+        ));
+        assert!(!site_matches(
+            "*/pull/*",
+            &url("https://github.com/a/b/issues/12")
+        ));
         assert!(glob("a*b*c", "aXXbYYc"));
         assert!(!glob("a*b*c", "aXXbYY"));
         assert!(glob("*", ""));
@@ -390,7 +418,11 @@ mod tests {
             &url("https://example.com/"),
             Some("com.tinyspeck.slackmacgap")
         ));
-        assert!(!matches(&slack, &url("https://example.com/"), Some("com.apple.mail")));
+        assert!(!matches(
+            &slack,
+            &url("https://example.com/"),
+            Some("com.apple.mail")
+        ));
         assert!(!matches(&slack, &url("https://example.com/"), None));
         assert!(site_matches("", &url("https://anything.dev/")));
         // Windows' program names compare without case.
@@ -398,7 +430,11 @@ mod tests {
             app: Some("slack.exe".into()),
             ..Default::default()
         };
-        assert!(matches(&win, &url("https://example.com/"), Some("Slack.EXE")));
+        assert!(matches(
+            &win,
+            &url("https://example.com/"),
+            Some("Slack.EXE")
+        ));
     }
 
     #[test]
@@ -524,9 +560,15 @@ mod tests {
             ..Default::default()
         };
         let title = |s: &str| (s == "WORK").then(|| "Work".to_string());
-        assert_eq!(trial(&book, "", None, title), "Where a link from an app would go");
+        assert_eq!(
+            trial(&book, "", None, title),
+            "Where a link from an app would go"
+        );
         assert_eq!(trial(&book, "not a link at all", None, title), "Not a link");
-        assert_eq!(trial(&book, "github.com/x", None, title), "Rule 1: a tab in Work");
+        assert_eq!(
+            trial(&book, "github.com/x", None, title),
+            "Rule 1: a tab in Work"
+        );
         assert_eq!(
             trial(&book, "https://example.com", None, title),
             "Everything else: Little Copper, in the space in front"
@@ -551,6 +593,9 @@ mod tests {
 
     #[test]
     fn percent_encoded_paths_match_as_read() {
-        assert!(site_matches("example.com/a b", &url("https://example.com/a%20b/c")));
+        assert!(site_matches(
+            "example.com/a b",
+            &url("https://example.com/a%20b/c")
+        ));
     }
 }

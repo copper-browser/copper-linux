@@ -84,7 +84,11 @@ mod tests {
             ("www.bbc.co.uk", "news.bbc.co.uk", true),
             ("github.com", "gitlab.com", false),
         ] {
-            assert_eq!(crate::tidy::brand(a) == crate::tidy::brand(b), same, "{a} {b}");
+            assert_eq!(
+                crate::tidy::brand(a) == crate::tidy::brand(b),
+                same,
+                "{a} {b}"
+            );
         }
     }
 
