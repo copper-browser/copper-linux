@@ -93,8 +93,15 @@ pub mod keys {
     pub const DAILY_HOUR: &str = "daily.hour";
     /// When the morning page last opened (Unix seconds).
     pub const DAILY_SHOWN: &str = "daily.shown";
-    /// Linux only: search engine id (see [`crate::address::ENGINES`]).
+    /// The search engine's id (`SearchEngines.key`; see
+    /// [`crate::search::ENGINES`], or `custom`).
     pub const SEARCH_ENGINE: &str = "search.engine";
+    /// The custom engine's address, `%s` where the words go
+    /// (`SearchEngines.customKey`).
+    pub const SEARCH_CUSTOM: &str = "search.custom";
+    /// Search suggestions while typing in `Ctrl+T`; on unless turned off
+    /// (`SearchEngines.suggestKey`).
+    pub const SEARCH_SUGGEST: &str = "search.suggest";
 }
 
 /// The keys the cloud `settings` document may carry (`CloudSettingsKeys.allowed`).
@@ -458,9 +465,17 @@ impl Settings {
         self.number(keys::DAILY_SHOWN)
     }
 
-    /// The search engine (Linux addition; Google by default).
-    pub fn search_engine(&self) -> &'static crate::address::SearchEngine {
-        crate::address::SearchEngine::by_id(self.string(keys::SEARCH_ENGINE).unwrap_or("google"))
+    /// The search engine words go to (`SearchEngines.current`): Google
+    /// unless another, or a usable custom address, is picked.
+    pub fn search_engine(&self) -> crate::search::SearchEngine {
+        crate::search::SearchEngine::current(
+            self.string(keys::SEARCH_ENGINE),
+            self.string(keys::SEARCH_CUSTOM),
+        )
+    }
+    /// Search suggestions (`SearchEngines.suggests`): on unless turned off.
+    pub fn search_suggest(&self) -> bool {
+        self.bool_or(keys::SEARCH_SUGGEST, true)
     }
     pub fn set_search_engine(&mut self, id: &str) {
         self.set(keys::SEARCH_ENGINE, id);

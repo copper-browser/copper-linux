@@ -1,5 +1,5 @@
 //! Tab plumbing: reading mode (Reader.swift), scroll/swipe/image relays,
-//! favicons, smart zoom, find's selection, readiness, localStorage import.
+//! favicons, smart zoom, find's selection, the selected text, readiness, localStorage import.
 
 use std::collections::BTreeMap;
 
@@ -62,6 +62,11 @@ pub fn favicons() -> Call<Vec<IconLink>> {
 /// Closing find: drop the highlighted selection.
 pub fn clear_selection() -> Call<bool> {
     Call::new(Script::ClearSelection, json!({}))
+}
+
+/// The selected text, for Copy Link to Highlight (`Browser.copyHighlightLink`).
+pub fn selection() -> Call<String> {
+    Call::new(Script::Selection, json!({}))
 }
 
 /// `document.readyState`.

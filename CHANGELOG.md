@@ -26,6 +26,41 @@ release dates.
   the Picture-in-Picture script (on its own, only a video you can hear).
   Used by Copper for Windows; not wired into the Linux window yet
   (copper-browser/Copper#223).
+- **Recently Cleaned and Clean Up (Ctrl+Alt+K).** What the Today sweep, Clear
+  and the new Clean Up Tabs (Ctrl+Alt+K, also in Ctrl+K) close is kept for a
+  week, at most 100 a space, in `cleaned.json` (the Mac's file); private tabs
+  never. Clear's Undo takes its entries back out. Copper for Windows lists
+  them at the foot of Today; here only Clean Up has a key so far
+  (copper-shell-core `cleaned`; copper-browser/Copper#210).
+- **Drop a tab onto a tab to make a folder.** In a column that draws folders,
+  the middle of a top-level Saved row folds the two into a new folder named
+  by their site, or by the configured model for two sites; plus the shared
+  folder operations Rename (children follow), Colour, Ungroup, Close Tabs in
+  Group, New Group from Tab and Move to Folder (copper-shell-core `sidedrop`,
+  `agents::groups`; copper-browser/Copper#210).
+- **Live folders and shared folders, shared code.** A GitHub live folder (your
+  open pull requests and review requests, refreshed every 5 minutes, unread
+  dots, token in the credential store or `gh auth token`, `live-folders.json`)
+  and shared folders (a Saved folder synced through any directory that
+  syncs, the Mac's sealed `.cps` files, invite link and 24 words,
+  `shared-folders.json`), with their timers. Copper for Windows draws them;
+  Linux has no UI for them yet (copper-shell-core `live_folders`,
+  `shared_folders`; copper-browser/Copper#226).
+- **Search engines, sums, `.new` shortcuts and !bangs in the field.**
+  Settings › General's engine list is the Mac's: Google, DuckDuckGo, Bing,
+  Kagi, Perplexity, Ecosia and Brave Search (`search.engine`; Startpage
+  goes, a stored `startpage` falls back to Google), plus a custom `%s`
+  address in `search.custom`. Return on `doc.new` or `new doc` opens it (all
+  seventeen `.new` shortcuts), and `!w paris` or `paris !w` searches the
+  site from DuckDuckGo's 200 most used !bangs, any other !bang going to
+  DuckDuckGo. The calculator, Tab-after-a-site and OpenSearch completions
+  (`search.suggest`) are in copper-core `search` for the shells to wire
+  (copper-browser/Copper#216, #221).
+- **Copy Address copies a clean link.** `utm_*`, `fbclid`, `gclid` and their
+  kin, and site-only trackers like YouTube's `si`, are dropped; every other
+  parameter keeps its order and spelling. copper-core `clean_links` also
+  makes Markdown links and `#:~:text=` highlight links, and copper-pagejs
+  `tab::selection` reads the selected text (copper-browser/Copper#215).
 
 ### Fixed
 

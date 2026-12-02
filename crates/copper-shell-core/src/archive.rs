@@ -1,7 +1,8 @@
 //! The Today sweep (Mac: `Fork/Sections.swift` `sweep`; Settings › Tabs ›
 //! "Archive Today after", `sections.archive`): a Today row nobody has
 //! looked at for the window (12, 24 or 48 hours; never) is closed the
-//! ordinary way, so it waits in Reopen Closed Tab.
+//! ordinary way, so it waits in Reopen Closed Tab, and a week in Recently
+//! Cleaned ([`crate::cleaned`]).
 //!
 //! Never the row on screen, a pin, a Saved row (a row in a folder is
 //! saved), a blank tab or a canvas. Swept on launch, every half hour, and

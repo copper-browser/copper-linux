@@ -5,12 +5,13 @@
 
 use crate::Platform;
 use crate::folders::{MARK, below};
+use crate::main_loop::MainLoop;
 use crate::shell::Shell;
 use copper_core::TabId;
 use copper_core::groups::{GroupsFile, TabGroup};
 use copper_mcp::GroupInfo;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 fn load<P: Platform>(shell: &Shell<P>) -> GroupsFile {
@@ -133,37 +134,264 @@ pub fn list<P: Platform>(shell: &Shell<P>) -> Vec<GroupInfo> {
 }
 
 /// Put the tab in the group called `name` (any case), made if new with the
-/// next of eight hues, as the Mac does.
+/// next of eight hues, as the Mac does (`Groups.create`, `assign`).
 pub fn assign<P: Platform>(shell: &Shell<P>, id: &TabId, name: &str) {
     let clean = name.trim();
     if clean.is_empty() {
         return;
     }
-    let mut file = load(shell);
     let wanted = clean.to_lowercase();
-    let gid = match file
-        .groups
-        .iter_mut()
-        .find(|g| g.name.to_lowercase() == wanted)
-    {
-        Some(g) => {
+    let mut gid = String::new();
+    let wrote = edit(shell, |file| {
+        gid = match file.groups.iter().find(|g| g.name.to_lowercase() == wanted) {
+            Some(g) => g.id.clone(),
+            None => {
+                let hue = (file.groups.len() % 8) as f64 / 8.0;
+                let g = TabGroup::new(clean, Some(hue));
+                let gid = g.id.clone();
+                file.groups.push(g);
+                gid
+            }
+        };
+    });
+    if wrote {
+        assign_to(shell, id, &gid);
+    }
+}
+
+/// Move to Folder (`Groups.assign`): into folder `gid`, opened, and next to
+/// the rest of it — the tab moves to the end of the folder's run in its
+/// block, so the folder is drawn once. A pin is only labelled.
+pub fn assign_to<P: Platform>(shell: &Shell<P>, id: &TabId, gid: &str) {
+    let mut known = false;
+    edit(shell, |file| {
+        if let Some(g) = file
+            .groups
+            .iter_mut()
+            .find(|g| g.id.eq_ignore_ascii_case(gid))
+        {
             g.collapsed = false;
-            g.id.clone()
+            known = true;
         }
-        None => {
-            let hue = (file.groups.len() % 8) as f64 / 8.0;
-            let g = TabGroup::new(clean, Some(hue));
-            let gid = g.id.clone();
-            file.groups.push(g);
-            gid
-        }
-    };
-    if let Err(e) = shell.store().save(&file) {
-        tracing::warn!(error = %e, "could not write groups.json");
+    });
+    if !known {
         return;
     }
-    NAMES.with(|n| n.borrow_mut().take());
-    shell.with_browser(|b| b.set_group(id, Some(&gid)));
+    shell.with_browser(|b| {
+        b.set_group(id, Some(gid));
+        let Some(tab) = b.tab(id).cloned() else {
+            return;
+        };
+        if tab.is_pinned() {
+            return;
+        }
+        let row = b.row(&tab.space);
+        let Some(here) = row.iter().position(|t| t.id == *id) else {
+            return;
+        };
+        let last = row.iter().rposition(|t| {
+            t.id != *id
+                && t.saved == tab.saved
+                && t.group
+                    .as_deref()
+                    .is_some_and(|g| g.eq_ignore_ascii_case(gid))
+        });
+        if let Some(last) = last {
+            let to = if last < here { last + 1 } else { last };
+            if to != here {
+                b.move_tab(id, to);
+            }
+        }
+    });
+}
+
+/// New Folder from Tab (Alt+Shift+G; Mac `GroupCommands` "New Group from
+/// This Tab"): a folder named by the tab's site (that folder, if there is
+/// one by that name), the tab in it. Nothing for a blank tab.
+pub fn new_from_tab<P: Platform>(shell: &Shell<P>, id: &TabId) -> bool {
+    let Some(url) = shell.browser().tab(id).map(|t| t.url.clone()) else {
+        return false;
+    };
+    if crate::clear::is_blank(&url) {
+        return false;
+    }
+    assign(shell, id, &crate::tidy::brand(&crate::tidy::host(&url)));
+    true
+}
+
+/// The name a dropped pair's folder starts with (`Groups.dropName`): their
+/// site's when they share one (`mail.google.com` + `calendar.google.com` is
+/// Google), both sites' when not, "New Folder" when neither has one.
+pub fn drop_name(hosts: &[String]) -> String {
+    let mut brands: Vec<String> = Vec::new();
+    for host in hosts.iter().filter(|h| !h.is_empty()) {
+        let brand = crate::tidy::brand(host);
+        if !brands.contains(&brand) {
+            brands.push(brand);
+        }
+    }
+    if brands.is_empty() {
+        return "New Folder".into();
+    }
+    crate::tidy::clean(&brands[..brands.len().min(2)].join(" & "))
+}
+
+/// What the model is told when it names a dropped pair's folder
+/// (`Groups.nameInstructions`).
+pub const NAME_INSTRUCTIONS: &str = "You name one browser sidebar folder. You get JSON: \"tabs\" (each with \"i\", \"title\", \"host\"), the tabs in it. Answer with JSON only, no prose: {\"name\":\"Folder name\"}. The name is 1 to 3 plain words in Title Case, no emoji, saying what the tabs are for together (a project, a topic, a task), not only their sites.";
+
+/// A tab let go onto another (`Groups.fold`, [`crate::sidedrop::Anchor::Onto`]):
+/// a new folder of the two, plain so it wears the space's colour, named by
+/// their site. Two sites with a model set up, the model names it as Tidy
+/// names its folders (titles and hosts only), unless it was renamed first.
+/// Answers the folder's id. The caller has moved `tab` beside `other`.
+pub fn fold<P: Platform>(shell: &Shell<P>, tab: &TabId, other: &TabId) -> Option<String> {
+    let (titles, hosts): (Vec<String>, Vec<String>) = {
+        let b = shell.browser();
+        [other, tab]
+            .iter()
+            .map(|id| {
+                b.tab(id)
+                    .map(|t| (t.title.clone(), crate::tidy::host(&t.url)))
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .unzip()
+    };
+    let name = drop_name(&hosts);
+    let group = TabGroup::new(name.as_str(), None);
+    let gid = group.id.clone();
+    if !edit(shell, |file| file.groups.push(group)) {
+        return None;
+    }
+    shell.with_browser(|b| {
+        b.set_group(other, Some(&gid));
+        b.set_group(tab, Some(&gid));
+    });
+    let brands: HashSet<String> = hosts
+        .iter()
+        .filter(|h| !h.is_empty())
+        .map(|h| crate::tidy::brand(h))
+        .collect();
+    if brands.len() > 1 {
+        let shell = shell.clone();
+        let (id, was) = (gid.clone(), name);
+        P::Loop::spawn_local(async move {
+            let user = crate::tidy::question(&titles, &hosts, &[]);
+            let Some(text) = shell.ask(NAME_INSTRUCTIONS, user, false).await else {
+                return;
+            };
+            let json = copper_mcp::intelligence::json_in(&text);
+            let named = crate::tidy::clean(json.get("name").and_then(|v| v.as_str()).unwrap_or(""));
+            let still = all(&shell).iter().any(|g| g.id == id && g.name == was);
+            if !named.is_empty() && still {
+                rename(&shell, &id, &named);
+            }
+        });
+    }
+    Some(gid)
+}
+
+/// Rename… (`Groups.rename`): the folders inside it go with it, since the
+/// nesting lives in the names (`Misc` → `Odds` takes `Misc › lula`). Not
+/// when two folders share the old name: then there is no telling whose
+/// children they are, and only the one is renamed.
+pub fn rename<P: Platform>(shell: &Shell<P>, id: &str, name: &str) {
+    let clean = name.trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    edit(shell, |file| renamed(&mut file.groups, id, &clean));
+    refresh(shell);
+}
+
+fn renamed(groups: &mut [TabGroup], id: &str, clean: &str) {
+    let Some(i) = groups.iter().position(|g| g.id.eq_ignore_ascii_case(id)) else {
+        return;
+    };
+    let was = groups[i].name.clone();
+    let home = groups[i].space.clone();
+    groups[i].name = clean.to_string();
+    // Another space's folder of the same name is no rival.
+    let mine = |g: &TabGroup| home.is_none() || g.space.is_none() || g.space == home;
+    if groups.iter().any(|g| g.name == was && mine(g)) {
+        return;
+    }
+    for g in groups.iter_mut() {
+        if below(&g.name, &was) && mine(g) {
+            g.name = format!("{clean}{MARK}{}", &g.name[was.len() + MARK.len()..]);
+        }
+    }
+}
+
+/// Colour (`Groups.tint`): a hue 0…1, or `None` for the space's own.
+pub fn tint<P: Platform>(shell: &Shell<P>, id: &str, hue: Option<f64>) {
+    edit(shell, |file| {
+        if let Some(g) = file
+            .groups
+            .iter_mut()
+            .find(|g| g.id.eq_ignore_ascii_case(id))
+        {
+            g.hue = hue;
+        }
+    });
+    refresh(shell);
+}
+
+/// Ungroup (`Groups.dissolve`): the folder goes, its tabs stay where they
+/// are, unfiled. Asked for in so many words, so the cloud's brake lets it
+/// through.
+pub fn dissolve<P: Platform>(shell: &Shell<P>, id: &str) {
+    let filed: Vec<TabId> = shell
+        .browser()
+        .all_tabs()
+        .filter(|t| {
+            t.group
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(id))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    edit(shell, |file| {
+        file.groups.retain(|g| !g.id.eq_ignore_ascii_case(id))
+    });
+    shell.with_browser(|b| {
+        for t in &filed {
+            b.set_group(t, None);
+        }
+    });
+    crate::cloud::confirmed();
+    refresh(shell);
+}
+
+/// Close Tabs in Folder (`Groups.closeAll`): every tab in it closes for
+/// good — they leave Saved rather than being put down — then the folder.
+pub fn close_all<P: Platform>(shell: &Shell<P>, id: &str) {
+    let filed: Vec<TabId> = shell
+        .browser()
+        .all_tabs()
+        .filter(|t| {
+            t.group
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(id))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    for t in &filed {
+        shell.close_force(t);
+    }
+    dissolve(shell, id);
+}
+
+fn refresh<P: Platform>(shell: &Shell<P>) {
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
 }
 
 /// Take the tab out of its group.
@@ -323,6 +551,33 @@ mod tests {
         assert_eq!(under_folder(&row, 4), None);
         // A loose tab has no folder to leave.
         assert_eq!(under_folder(&row, 0), None);
+    }
+
+    #[test]
+    fn a_dropped_pairs_folder_is_named_by_their_site() {
+        let n = |a: &str, b: &str| drop_name(&[a.to_string(), b.to_string()]);
+        assert_eq!(n("mail.google.com", "calendar.google.com"), "Google");
+        assert_eq!(n("github.com", "linear.app"), "Github & Linear");
+        assert_eq!(n("www.github.com", ""), "Github");
+        assert_eq!(n("", ""), "New Folder");
+    }
+
+    #[test]
+    fn renaming_takes_the_folders_inside_along() {
+        let g = |id: &str, name: &str| TabGroup {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut groups = vec![g("M", "Misc"), g("L", "Misc › lula"), g("X", "Miscellany")];
+        renamed(&mut groups, "m", "Odds");
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Odds", "Odds › lula", "Miscellany"]);
+        // Two of one name: only the one renamed.
+        let mut twins = vec![g("A", "Work"), g("B", "Work"), g("C", "Work › Docs")];
+        renamed(&mut twins, "A", "Job");
+        let names: Vec<&str> = twins.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Job", "Work", "Work › Docs"]);
     }
 
     #[test]
