@@ -892,9 +892,10 @@ impl SyncEngine {
         let me = self.clone();
         match kind {
             "ready" | "resync" => {
-                // Connected again: the server's spaces first.
+                // Connected again: the server's spaces first, then what
+                // changed here while the cloud was out of reach goes up.
                 self.with(|s| s.fresh = true);
-                tokio::spawn(async move { me.pull_all().await });
+                tokio::spawn(async move { me.sync_now().await });
             }
             "doc" => {
                 let Some(domain) = event.get("domain").and_then(Value::as_str) else {
@@ -3275,5 +3276,149 @@ mod tests {
         assert!(held.incoming);
         assert_eq!(held.title(), "Another device unfiled 12 tabs");
         assert_eq!(held.buttons(), ("Accept", "Keep Mine"));
+    }
+
+    // MARK: a reconnect sends what changed while the cloud was out of reach
+
+    /// A pretend instance on loopback: every request is noted as
+    /// `METHOD path`; while `down`, each is answered 503. Up, the docs list
+    /// says bookmarks are at v3 and a PUT is taken as v4; the rest is 404.
+    async fn pretend_instance(
+        down: Arc<std::sync::atomic::AtomicBool>,
+        seen: Arc<Mutex<Vec<String>>>,
+    ) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let (down, seen) = (down.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![];
+                    let mut chunk = [0u8; 4096];
+                    // Headers, then as much body as Content-Length says.
+                    let (head, body_len) = loop {
+                        let Ok(n) = sock.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                            let len = head
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    k.eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())?
+                                })
+                                .unwrap_or(0);
+                            break (head, end + 4 + len);
+                        }
+                    };
+                    while buf.len() < body_len {
+                        let Ok(n) = sock.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let line: Vec<&str> = head.lines().next().unwrap_or("").split(' ').collect();
+                    let ask = format!("{} {}", line[0], line.get(1).unwrap_or(&""));
+                    seen.lock().unwrap().push(ask.clone());
+                    let (status, body) = if down.load(std::sync::atomic::Ordering::SeqCst) {
+                        (
+                            "503 Service Unavailable",
+                            r#"{"error":"down","message":"down"}"#,
+                        )
+                    } else if ask == "GET /v1/sync/docs" {
+                        ("200 OK", r#"[{"domain":"bookmarks","version":3}]"#)
+                    } else if ask == "PUT /v1/sync/docs/bookmarks" {
+                        ("200 OK", r#"{"version":4}"#)
+                    } else {
+                        ("404 Not Found", r#"{"error":"not_found","message":"none"}"#)
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bookmark_made_while_offline_goes_up_on_reconnect() {
+        use copper_core::bookmarks::Bookmark;
+        use copper_core::cloud::{BookmarksDoc, CloudAccount, CloudFile, CloudLink, SyncPrefs};
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::new(Mutex::new(vec![]));
+        let port = pretend_instance(down.clone(), seen.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path())
+            .save(&CloudFile {
+                device_id: HOME.into(),
+                device_name: "Test".into(),
+                link: Some(CloudLink {
+                    url: format!("http://127.0.0.1:{port}"),
+                    key: "test-key".into(),
+                    ..Default::default()
+                }),
+                account: Some(CloudAccount {
+                    user_id: WORK.into(),
+                    device_id: HOME.into(),
+                    ..Default::default()
+                }),
+                token: Some("test-token".into()),
+                sync: SyncPrefs {
+                    bookmarks: true,
+                    on: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let b = browser(vec![]);
+        let e = launch(dir.path(), &b);
+        assert!(e.active(Domain::Bookmarks));
+        // Synced at v3, then a bookmark made while every request fails.
+        let synced_doc = BookmarksDoc {
+            v: 1,
+            roots: vec![],
+            extra: Default::default(),
+        };
+        e.set_base(
+            "bookmarks",
+            Some(SyncBase::from_doc(3, &synced_doc).unwrap()),
+        );
+        down.store(true, std::sync::atomic::Ordering::SeqCst);
+        b.edit(|s| s.bookmarks = vec![Bookmark::site("Offline", "https://offline.test/")]);
+        e.push(Domain::Bookmarks).await;
+        assert_eq!(e.base_version("bookmarks"), Some(3), "nothing went up");
+        // Back: the event stream says ready, the server still at v3.
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        seen.lock().unwrap().clear();
+        e.received("ready", &json!({}));
+        for _ in 0..100 {
+            if e.base_version("bookmarks") == Some(4) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let asks = seen.lock().unwrap().clone();
+        assert!(
+            asks.iter().any(|a| a == "PUT /v1/sync/docs/bookmarks"),
+            "the bookmark went up on reconnect: {asks:?}"
+        );
+        assert_eq!(e.base_version("bookmarks"), Some(4));
     }
 }
