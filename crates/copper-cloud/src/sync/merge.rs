@@ -156,7 +156,7 @@ pub fn site(url: &str) -> String {
 /// lowest key stays — the same choice on every device. Older Macs sent every
 /// copy of a pin round again (Mac: Copper#109), and a merge must not carry
 /// them on.
-// shortcut: two pins on one host (two Google accounts, say) sync as one; key by host and path if that is ever wanted.
+// shortcut: two pins on one host (two Google accounts, say) sync as one, the second staying on its own device; key by host and path if that is ever wanted.
 pub fn one_pin_per_site(tabs: Vec<KeptTab>) -> Vec<KeptTab> {
     let mut keep: HashMap<String, String> = HashMap::new();
     for t in tabs.iter().filter(|t| t.pinned) {

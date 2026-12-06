@@ -1594,14 +1594,15 @@ impl SyncEngine {
     /// click). Every tab's key is kept on the tab ([`BrowserState::keep_keys`]),
     /// so that holds across launches too.
     fn build_spaces(&self, base: Option<&SpacesDoc>) -> SpacesDoc {
-        // Pins sync one per site (merge::one_pin_per_site): a second pin for
-        // a site already pinned here — one an older build opened from another
-        // device's copy — closes before this device says what it has.
+        // A copy of a pin (pinned at the same address) — one an older build
+        // opened from another device's copy — closes before this device says
+        // what it has. A second pin made here on a site already pinned (two
+        // Google accounts) stays; only one pin per site syncs (below).
         let mut seen: HashSet<String> = HashSet::new();
         let (list, extra): (Vec<LiveKept>, Vec<LiveKept>) = self
             .live_kept()
             .into_iter()
-            .partition(|t| !t.pinned || seen.insert(merge::site(&t.url)));
+            .partition(|t| !t.pinned || seen.insert(t.url.clone()));
         for t in &extra {
             self.inner.browser.close_kept(&t.tab_id);
         }
@@ -1690,7 +1691,7 @@ impl SyncEngine {
         if !changed.is_empty() {
             self.inner.browser.keep_keys(&changed);
         }
-        let mut tabs: Vec<KeptTab> = list
+        let tabs: Vec<KeptTab> = list
             .iter()
             .filter_map(|item| {
                 let key = key_for.get(&item.tab_id)?.clone();
@@ -1718,8 +1719,9 @@ impl SyncEngine {
                 })
             })
             .collect();
-        // Sorted, not in row order: dragging a pin along the row is this
-        // device's business.
+        // One pin per site syncs (merge::one_pin_per_site); sorted, not in
+        // row order: dragging a pin along the row is this device's business.
+        let mut tabs = merge::one_pin_per_site(tabs);
         tabs.sort_by(|a, b| a.key.cmp(&b.key));
         SpacesDoc {
             v: 1,
@@ -3066,8 +3068,8 @@ mod tests {
     }
 
     #[test]
-    fn a_second_pin_for_a_site_closes_and_a_rekeyed_pin_stays_open() {
-        // What an older build left here: the same site pinned twice.
+    fn a_copy_of_a_pin_closes_and_a_rekeyed_pin_stays_open() {
+        // What an older build left here: the same pin twice, at one address.
         let dir = tempfile::tempdir().unwrap();
         let key = |n: &str| {
             format!(
@@ -3086,7 +3088,7 @@ mod tests {
             tab(
                 "copy",
                 HOME,
-                "https://mail.test/u/1",
+                "https://mail.test/",
                 Some("M"),
                 Some(&key("u/1")),
             ),
@@ -3113,6 +3115,26 @@ mod tests {
             keys(&b),
             vec![("first".into(), Some(doc.tabs[0].key.clone()))]
         );
+    }
+
+    #[test]
+    fn a_second_pin_made_on_a_pinned_site_stays_here_and_one_syncs() {
+        // Two Gmail accounts: two pins on one host, at two addresses.
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("first", HOME, "https://mail.test/u/0", Some("M"), None),
+            tab("second", HOME, "https://mail.test/u/1", Some("M"), None),
+        ]);
+        let e = launch(dir.path(), &b);
+        let built = build(&e);
+        assert_eq!(built.tabs.iter().filter(|t| t.pinned).count(), 1);
+        assert_eq!(b.snapshot().kept.len(), 2, "both pins stay open");
+        // That document synced and applied back here: still both.
+        synced(&e, 1, &built);
+        e.apply_spaces(&built, Some(&built));
+        assert_eq!(build(&e), built);
+        let ids: Vec<String> = b.snapshot().kept.into_iter().map(|t| t.tab_id).collect();
+        assert_eq!(ids, vec!["first", "second"]);
     }
 
     #[test]
