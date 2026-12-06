@@ -10,7 +10,9 @@ release dates.
 - **Edits made while Copper Cloud is out of reach sync when it is back.** A
   bookmark, a deleted bookmark or a setting changed while offline stayed on
   this computer until the next change here: a reconnect pulled what was new
-  but sent nothing. A reconnect now runs a whole *Sync now* (Mac #275).
+  but sent nothing. A reconnect now pulls, then sends what changed here
+  (history only once its backoff allows, so a stream that keeps reconnecting
+  doesn't hammer a cloud refusing it) (Mac #275).
 
 ## 0.8.0 — 2026-12-02
 
