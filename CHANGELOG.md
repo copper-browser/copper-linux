@@ -5,6 +5,14 @@ release dates.
 
 ## Unreleased
 
+### Fixed
+
+- **Picking a saved account replaces what the name box holds.** A few letters
+  typed to narrow the list, or another account picked a moment before, used
+  to stay in the box beside the picked account's password; now the picked
+  name goes in (the short name an account goes by, `ada` for
+  `ada@example.test`, is kept).
+
 ## 0.8.0 — 2026-12-02
 
 Caught up with the Mac (through `21ae4fc1`): search engines, bangs and clean links; Recently Cleaned, drop-onto-tab folders, live & shared folders; Little Copper, Peek, Air Traffic Control, mini player, Float the Video; browser_read & coverage loop; real block lists, Firefox/Zen/Opera/Helium/Comet move-in, daily ping; layout/shortcuts/split view/profile isolation/Task Manager; and Chrome extensions + agent frames/isolated world.

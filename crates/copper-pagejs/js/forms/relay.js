@@ -658,7 +658,8 @@ function () {
     fill: function (user, password) {
       var both = pair();
       if (!both) return false;
-      if (both.user && !both.user.value) put(both.user, user);
+      // A prefix typed to narrow the list, or another account picked before.
+      if (both.user && (!both.user.value || !sameAccount(both.user.value, user))) put(both.user, user);
       hide(both.pass);
       put(both.pass, password);
       return true;
