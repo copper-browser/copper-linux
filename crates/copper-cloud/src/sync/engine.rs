@@ -893,9 +893,16 @@ impl SyncEngine {
         match kind {
             "ready" | "resync" => {
                 // Connected again: the server's spaces first, then what
-                // changed here while the cloud was out of reach goes up.
+                // changed here while the cloud was out of reach goes up
+                // (history only when its backoff allows: a stream that keeps
+                // reconnecting must not hammer a cloud refusing it).
                 self.with(|s| s.fresh = true);
-                tokio::spawn(async move { me.sync_now().await });
+                tokio::spawn(async move {
+                    me.pull_all().await;
+                    for d in Domain::ALL {
+                        me.push(d).await;
+                    }
+                });
             }
             "doc" => {
                 let Some(domain) = event.get("domain").and_then(Value::as_str) else {
@@ -3469,6 +3476,7 @@ mod tests {
                 token: Some("test-token".into()),
                 sync: SyncPrefs {
                     bookmarks: true,
+                    history: true,
                     on: true,
                     ..Default::default()
                 },
@@ -3490,6 +3498,9 @@ mod tests {
         );
         down.store(true, std::sync::atomic::Ordering::SeqCst);
         b.edit(|s| s.bookmarks = vec![Bookmark::site("Offline", "https://offline.test/")]);
+        // A visit too, while the cloud's last refusal still holds history back.
+        b.take_visit("https://offline.test/", "Offline", 1, now_unix());
+        e.with(|s| s.history_hold = Some((now_unix() + 600.0, 600.0)));
         e.push(Domain::Bookmarks).await;
         assert_eq!(e.base_version("bookmarks"), Some(3), "nothing went up");
         // Back: the event stream says ready, the server still at v3.
@@ -3508,5 +3519,12 @@ mod tests {
             "the bookmark went up on reconnect: {asks:?}"
         );
         assert_eq!(e.base_version("bookmarks"), Some(4));
+        // History goes after bookmarks; give it the time to (wrongly) go.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let asks = seen.lock().unwrap().clone();
+        assert!(
+            !asks.iter().any(|a| a == "POST /v1/sync/history"),
+            "a reconnect must not push history in its backoff: {asks:?}"
+        );
     }
 }

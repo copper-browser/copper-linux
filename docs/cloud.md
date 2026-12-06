@@ -219,8 +219,8 @@ published. The notes are kept in `cloud-sync.json`, so a change made
 offline still goes up after a relaunch, and each is dropped once the server
 has it. The first spaces sync after launch, and after every reconnect,
 takes the server's copy first. A reconnect then sends what changed here
-while the cloud was out of reach (bookmarks, settings, deletes), as **Sync
-now** does.
+while the cloud was out of reach (bookmarks, settings, deletes); history
+goes only when its backoff allows (unlike **Sync now**, which forces it).
 
 If one sync would unfile or remove more than 10 kept tabs, or delete a
 folder that still holds tabs, Copper stops and asks:
