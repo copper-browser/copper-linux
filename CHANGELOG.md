@@ -13,6 +13,10 @@ release dates.
   second pin on a site for a copy. Only real copies (pinned at the same
   address) fold now; the second pin stays on this computer (only a site's
   first pin syncs, as before) (Mac #276).
+- **Edits made while Copper Cloud is out of reach sync when it is back.** A
+  bookmark, a deleted bookmark or a setting changed while offline stayed on
+  this computer until the next change here: a reconnect pulled what was new
+  but sent nothing. A reconnect now runs a whole *Sync now* (Mac #275).
 
 ## 0.8.0 — 2026-12-02
 
