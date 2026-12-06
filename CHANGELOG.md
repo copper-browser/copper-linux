@@ -11,8 +11,9 @@ release dates.
   pinning a second page of a site (a second Gmail, say) closed that pin here
   within seconds: the fold that heals copies another device sent took every
   second pin on a site for a copy. Only real copies (pinned at the same
-  address) fold now; the second pin stays on this computer (only a site's
-  first pin syncs, as before) (Mac #276).
+  address) fold now; the second pin stays on this computer, and a site
+  already synced keeps its synced pin even when the new one sorts first
+  (Mac #276).
 
 ## 0.8.0 — 2026-12-02
 

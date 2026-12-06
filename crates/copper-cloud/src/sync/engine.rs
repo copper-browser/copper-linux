@@ -1719,9 +1719,25 @@ impl SyncEngine {
                 })
             })
             .collect();
+        // A site the synced document already pins keeps that pin: another
+        // pin made here on it stays on this device (open, just not sent),
+        // never in its place — one_pin_per_site alone keeps the lowest key.
+        let synced_sites: HashSet<String> = tabs
+            .iter()
+            .filter(|t| t.pinned && base_by.contains_key(t.key.as_str()))
+            .map(|t| merge::site(&t.url))
+            .collect();
+        let sent: Vec<KeptTab> = tabs
+            .into_iter()
+            .filter(|t| {
+                !t.pinned
+                    || base_by.contains_key(t.key.as_str())
+                    || !synced_sites.contains(&merge::site(&t.url))
+            })
+            .collect();
         // One pin per site syncs (merge::one_pin_per_site); sorted, not in
         // row order: dragging a pin along the row is this device's business.
-        let mut tabs = merge::one_pin_per_site(tabs);
+        let mut tabs = merge::one_pin_per_site(sent);
         tabs.sort_by(|a, b| a.key.cmp(&b.key));
         SpacesDoc {
             v: 1,
@@ -1831,11 +1847,13 @@ impl SyncEngine {
                     .iter()
                     .any(|(_, h)| h.as_deref() == Some(site.as_str()))
             {
+                // A second pin kept off the document (build_spaces) is never
+                // the one that takes the site's key.
                 let free = pinned_here.iter().position(|(tab, h)| {
                     h.as_deref() == Some(site.as_str())
-                        && keys_now
-                            .get(tab)
-                            .is_none_or(|k| !doc_keys.contains(k.as_str()))
+                        && keys_now.get(tab).is_none_or(|k| {
+                            !doc_keys.contains(k.as_str()) && local_keys.contains(k)
+                        })
                 });
                 if let Some(i) = free {
                     let tab = pinned_here[i].0.clone();
@@ -3135,6 +3153,54 @@ mod tests {
         assert_eq!(build(&e), built);
         let ids: Vec<String> = b.snapshot().kept.into_iter().map(|t| t.tab_id).collect();
         assert_eq!(ids, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn a_second_pin_on_a_synced_site_never_replaces_its_synced_pin() {
+        // /z pinned and synced; then /a pinned here on the same host, whose
+        // key sorts lower: the document keeps /z, /a stays open off it.
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![tab("z", HOME, "https://mail.test/z", Some("M"), None)]);
+        let e = launch(dir.path(), &b);
+        let first = build(&e);
+        synced(&e, 1, &first);
+        let z = first.tabs.iter().find(|t| t.pinned).unwrap().clone();
+        assert_eq!(z.url, "https://mail.test/z");
+        b.edit(|s| {
+            s.kept
+                .insert(0, tab("a", HOME, "https://mail.test/a", Some("M"), None))
+        });
+        let built = build(&e);
+        let pins: Vec<&KeptTab> = built.tabs.iter().filter(|t| t.pinned).collect();
+        assert_eq!(pins.len(), 1, "{pins:?}");
+        assert_eq!(
+            (pins[0].key.as_str(), pins[0].url.as_str()),
+            (z.key.as_str(), z.url.as_str())
+        );
+        assert!(!built.tabs.iter().any(|t| t.url == "https://mail.test/a"));
+        // That document applied back here: both pins open, /z still on its key.
+        e.apply_spaces(&built, Some(&first));
+        let kept = b.snapshot().kept;
+        let ids: Vec<&str> = kept.iter().map(|t| t.tab_id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "z"]);
+        let a_key = kept[0].key.clone();
+        assert_ne!(a_key.as_deref(), Some(z.key.as_str()));
+        assert_eq!(kept[1].key.as_deref(), Some(z.key.as_str()));
+        assert_eq!(build(&e), built, "and it stays that way");
+        // Another device sends the site's pin under a new key: /z takes it,
+        // never /a (first in the row), and nothing closes or opens.
+        synced(&e, 2, &built);
+        let mut moved = built.clone();
+        let renamed = format!("{}#2", z.key);
+        for t in moved.tabs.iter_mut().filter(|t| t.key == z.key) {
+            t.key = renamed.clone();
+        }
+        e.apply_spaces(&moved, Some(&built));
+        let kept = b.snapshot().kept;
+        let ids: Vec<&str> = kept.iter().map(|t| t.tab_id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "z"]);
+        assert_eq!(kept[0].key, a_key);
+        assert_eq!(kept[1].key.as_deref(), Some(renamed.as_str()));
     }
 
     #[test]
