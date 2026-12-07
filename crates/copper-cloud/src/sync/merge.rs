@@ -155,19 +155,52 @@ pub fn site(url: &str) -> String {
 /// One pin per site: of the pinned entries on one host, the one with the
 /// lowest key stays — the same choice on every device. Older Macs sent every
 /// copy of a pin round again (Mac: Copper#109), and a merge must not carry
-/// them on.
-// shortcut: two pins on one host (two Google accounts, say) sync as one; key by host and path if that is ever wanted.
-pub fn one_pin_per_site(tabs: Vec<KeptTab>) -> Vec<KeptTab> {
+/// them on. A site's other pins (two Google accounts) travel in
+/// [`SpacesDoc::other_pins`], which older builds neither read nor drop
+/// ([`extras`]). `prefer`: keys that keep their site whatever they sort as
+/// (the server's, so a device's first sync never swaps the account's pin
+/// for its own).
+pub fn one_pin_per_site(tabs: Vec<KeptTab>, prefer: &HashSet<String>) -> Vec<KeptTab> {
+    let rank = |key: &str| (!prefer.contains(key), key.to_string());
     let mut keep: HashMap<String, String> = HashMap::new();
     for t in tabs.iter().filter(|t| t.pinned) {
         let lowest = keep.entry(site(&t.url)).or_insert_with(|| t.key.clone());
-        if t.key < *lowest {
+        if rank(&t.key) < rank(lowest) {
             *lowest = t.key.clone();
         }
     }
     tabs.into_iter()
         .filter(|t| !t.pinned || keep.get(&site(&t.url)) == Some(&t.key))
         .collect()
+}
+
+/// A site's other pins, after [`one_pin_per_site`] kept one: `extra`, plus
+/// any pin it folded away (`folded`: the list before folding), less real
+/// copies (an address `kept` already pins) — sorted by key.
+pub fn extras(extra: Vec<KeptTab>, folded: &[KeptTab], kept: &[KeptTab]) -> Vec<KeptTab> {
+    let keys: HashSet<&str> = kept.iter().map(|t| t.key.as_str()).collect();
+    let mut seen: HashSet<String> = kept
+        .iter()
+        .filter(|t| t.pinned)
+        .map(|t| t.url.clone())
+        .collect();
+    let mut all: Vec<KeptTab> = extra.into_iter().chain(folded.iter().cloned()).collect();
+    all.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut taken: HashSet<String> = HashSet::new();
+    all.into_iter()
+        .filter(|t| {
+            t.pinned
+                && !keys.contains(t.key.as_str())
+                && taken.insert(t.key.clone())
+                && seen.insert(t.url.clone())
+        })
+        .collect()
+}
+
+/// `Some(extra)`, or `None` when it is empty and every document it came from
+/// said nothing of other pins (an older build's, or none to say).
+pub fn other_pins(extra: Vec<KeptTab>, from: &[Option<&Vec<KeptTab>>]) -> Option<Vec<KeptTab>> {
+    (!extra.is_empty() || from.iter().any(Option::is_some)).then_some(extra)
 }
 
 /// A Saved tab's address in its space, for [`one_saved_per_address`].
@@ -220,7 +253,7 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
         |s: &Space| uuid_key(&s.id),
     );
     let alive: HashSet<String> = spaces.iter().map(|s| uuid_key(&s.id)).collect();
-    let tabs = list(
+    let merged: Vec<KeptTab> = list(
         base.map(|b| b.tabs.as_slice()),
         &local.tabs,
         &server.tabs,
@@ -231,7 +264,29 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
     .collect();
     // A server document without folders is an older build's: it knows
     // nothing of filing, so its blank `group`s are not unfilings.
-    let tabs = one_saved_per_address(one_pin_per_site(refiled(tabs, local, server)));
+    let merged = refiled(merged, local, server);
+    let prefer: HashSet<String> = server
+        .tabs
+        .iter()
+        .filter(|t| t.pinned)
+        .map(|t| t.key.clone())
+        .collect();
+    let tabs = one_saved_per_address(one_pin_per_site(merged.clone(), &prefer));
+    // Other pins: an older build's document has none to say (None), so this
+    // device's stand; a pin the one-pin rule folded away joins them.
+    // shortcut: an older build's write turns a removed last other pin ([]) back into None, so a device offline across it sends that pin again; gone once every device (Mac, Windows, Linux) reads `extra`.
+    let no_extra = vec![];
+    let mine = local.other_pins.as_ref().unwrap_or(&no_extra);
+    let extra = list(
+        base.and_then(|b| b.other_pins.as_deref()),
+        mine,
+        server.other_pins.as_ref().unwrap_or(mine),
+        |t: &KeptTab| t.key.clone(),
+    )
+    .into_iter()
+    .filter(|t| alive.contains(&uuid_key(&t.space)))
+    .collect();
+    let extra = extras(extra, &merged, &tabs);
     SpacesDoc {
         v: 1,
         spaces,
@@ -240,6 +295,14 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
             base.and_then(|b| b.groups.as_deref()),
             local.groups.as_deref(),
             server.groups.as_deref(),
+        ),
+        other_pins: other_pins(
+            extra,
+            &[
+                base.and_then(|b| b.other_pins.as_ref()),
+                local.other_pins.as_ref(),
+                server.other_pins.as_ref(),
+            ],
         ),
         extra: Default::default(),
     }
@@ -320,7 +383,11 @@ pub fn rekeyed(doc: &SpacesDoc, server: &SpacesDoc) -> SpacesDoc {
             space.id = to.clone();
         }
     }
-    for tab in &mut doc.tabs {
+    for tab in doc
+        .tabs
+        .iter_mut()
+        .chain(doc.other_pins.iter_mut().flatten())
+    {
         let Some(to) = map.get(&uuid_key(&tab.space)) else {
             continue;
         };
@@ -504,6 +571,7 @@ mod tests {
     fn doc(spaces: Vec<Space>, tabs: Vec<KeptTab>) -> SpacesDoc {
         SpacesDoc {
             groups: None,
+            other_pins: None,
             v: 1,
             spaces,
             tabs,
@@ -757,6 +825,7 @@ mod tests {
             spaces: vec![space(home, "Home"), space(WORK, "Work")],
             tabs: tabs.clone(),
             groups: None,
+            other_pins: None,
             extra: Default::default(),
         };
         let merged = spaces(None, &doc, &doc);
@@ -764,6 +833,61 @@ mod tests {
         // The lowest key per site (home's space id sorts first), the other
         // site's pin, and a Saved row on a pinned site all stay.
         assert_eq!(titles, vec!["home", "y", "saved"]);
+    }
+
+    #[test]
+    fn an_old_format_doc_has_no_extra_and_says_nothing_of_other_pins() {
+        let old = br#"{"v":1,"spaces":[{"id":"H","name":"Home"}],"tabs":[]}"#;
+        let old: SpacesDoc = serde_json::from_slice(old).unwrap();
+        assert_eq!(old.other_pins, None);
+        assert!(old.extra.is_empty());
+        // None is not written; an empty list is, and reads back as one.
+        let bytes = serde_json::to_vec(&old).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("extra"));
+        let none_left = SpacesDoc {
+            other_pins: Some(vec![]),
+            ..old.clone()
+        };
+        let back: SpacesDoc =
+            serde_json::from_slice(&serde_json::to_vec(&none_left).unwrap()).unwrap();
+        assert_eq!(back.other_pins, Some(vec![]));
+        // A merge with it keeps this device's other pins.
+        let mut tabs = vec![kept("H", "https://x.test/p", "p", 0)];
+        let mine = SpacesDoc {
+            other_pins: Some(vec![kept("H", "https://x.test/a", "a", 1)]),
+            ..doc(vec![space("H", "Home")], tabs.clone())
+        };
+        let server = SpacesDoc {
+            tabs: tabs.clone(),
+            ..old
+        };
+        let merged = spaces(Some(&mine), &mine, &server);
+        assert_eq!(merged.other_pins, mine.other_pins);
+        // Nobody said anything of other pins: still None.
+        tabs.push(kept("H", "https://y.test/", "y", 0));
+        let plain = doc(vec![space("H", "Home")], tabs);
+        assert_eq!(spaces(Some(&plain), &plain, &plain).other_pins, None);
+    }
+
+    #[test]
+    fn a_pin_the_one_pin_rule_folds_joins_extra_and_the_server_keeps_its_site() {
+        let s = "H";
+        // The server's /p under a key that sorts after this device's /a.
+        let theirs = KeptTab {
+            key: "h|pin|x.test|z".into(),
+            ..kept(s, "https://x.test/p", "p", 0)
+        };
+        let a = kept(s, "https://x.test/a", "a", 0);
+        let copy = KeptTab {
+            key: "h|pin|x.test|1".into(),
+            ..kept(s, "https://x.test/p", "copy", 1)
+        };
+        let local = doc(vec![space(s, "Home")], vec![a.clone(), copy]);
+        let server = doc(vec![space(s, "Home")], vec![theirs.clone()]);
+        let merged = spaces(None, &local, &server);
+        assert_eq!(merged.tabs, vec![theirs]);
+        // /a joins the other pins; the copy of /p (same address) folds.
+        assert_eq!(merged.other_pins, Some(vec![a]));
     }
 
     #[test]
@@ -785,7 +909,10 @@ mod tests {
             // And one pin per site: this fixture is a real document from
             // when older Macs sent pins round twice; and one unfiled Saved
             // tab per address (Copper#237).
-            assert_eq!(merged.tabs, one_saved_per_address(one_pin_per_site(unique)));
+            assert_eq!(
+                merged.tabs,
+                one_saved_per_address(one_pin_per_site(unique, &HashSet::new()))
+            );
             let mut sites = HashSet::new();
             assert!(
                 merged

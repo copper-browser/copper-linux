@@ -340,7 +340,11 @@ impl Doc for SpacesDoc {
     fn normalized(mut self) -> Self {
         self.v = 1;
         self.extra.clear();
-        for t in &mut self.tabs {
+        for t in self
+            .tabs
+            .iter_mut()
+            .chain(self.other_pins.iter_mut().flatten())
+        {
             t.extra.clear();
         }
         self
@@ -1532,11 +1536,15 @@ impl SyncEngine {
             };
             let base = me.base::<SpacesDoc>("spaces");
             let mine = me.build_spaces(base.as_ref());
-            let theirs: HashMap<&str, &KeptTab> =
-                server.tabs.iter().map(|t| (t.key.as_str(), t)).collect();
+            let theirs: HashMap<&str, &KeptTab> = server
+                .tabs
+                .iter()
+                .chain(server.other_pins.iter().flatten())
+                .map(|t| (t.key.as_str(), t))
+                .collect();
             me.with(|s| {
                 let i = &mut s.saved.intents;
-                for t in &mine.tabs {
+                for t in mine.tabs.iter().chain(mine.other_pins.iter().flatten()) {
                     if t.group.is_some()
                         && theirs
                             .get(t.key.as_str())
@@ -1602,21 +1610,49 @@ impl SyncEngine {
     /// click). Every tab's key is kept on the tab ([`BrowserState::keep_keys`]),
     /// so that holds across launches too.
     fn build_spaces(&self, base: Option<&SpacesDoc>) -> SpacesDoc {
-        // Pins sync one per site (merge::one_pin_per_site): a second pin for
-        // a site already pinned here — one an older build opened from another
-        // device's copy — closes before this device says what it has.
+        let no_extra = vec![];
+        let base_tabs = base.map(|b| b.tabs.as_slice()).unwrap_or_default();
+        let base_extra = base
+            .and_then(|b| b.other_pins.as_ref())
+            .unwrap_or(&no_extra);
+        let base_by: HashMap<&str, &KeptTab> = base_tabs
+            .iter()
+            .chain(base_extra)
+            .map(|t| (t.key.as_str(), t))
+            .collect();
+        let known = self.with(|s| s.tab_keys.clone());
+        // Where a pin was pinned, never where it has browsed: the address of
+        // the synced entry whose key it has, else the one the browser noted
+        // when it was pinned. `None`: a pin from an older session, whose
+        // current page is only a guess. A Saved tab is where it is.
+        let home = |item: &LiveKept| -> Option<String> {
+            if !item.pinned {
+                return Some(item.url.clone());
+            }
+            known
+                .get(&item.tab_id)
+                .into_iter()
+                .chain(item.key.as_ref())
+                .find_map(|k| base_by.get(k.as_str()))
+                .map(|e| e.url.clone())
+                .or_else(|| item.home.clone())
+        };
+        let place = |item: &LiveKept| home(item).unwrap_or_else(|| item.url.clone());
+        let guessed = |item: &LiveKept| home(item).is_none();
+        // Pins sync one per site in `tabs`, a site's others as `extra`. A copy
+        // of a pin (pinned at the same address) — one an older build opened
+        // from another device's copy — closes before this device says what it
+        // has. A guessed address is a copy only of another guess there (older
+        // builds kept one pin a site), never of a real one.
         let mut seen: HashSet<String> = HashSet::new();
-        let (list, extra): (Vec<LiveKept>, Vec<LiveKept>) = self
-            .live_kept()
-            .into_iter()
-            .partition(|t| !t.pinned || seen.insert(merge::site(&t.url)));
-        for t in &extra {
+        let (list, copies): (Vec<LiveKept>, Vec<LiveKept>) =
+            self.live_kept().into_iter().partition(|t| {
+                !t.pinned
+                    || seen.insert(format!("{}{}", if guessed(t) { "?" } else { "" }, place(t)))
+            });
+        for t in &copies {
             self.inner.browser.close_kept(&t.tab_id);
         }
-        let base_by: HashMap<&str, &KeptTab> = base
-            .map(|b| b.tabs.iter().map(|t| (t.key.as_str(), t)).collect())
-            .unwrap_or_default();
-        let known = self.with(|s| s.tab_keys.clone());
         let mut used: HashSet<String> = HashSet::new();
         let mut key_for: HashMap<String, String> = HashMap::new();
         // 1. Keys this run already knows, then the key a tab carries from an
@@ -1653,35 +1689,56 @@ impl SyncEngine {
                 }
             }
         }
-        // 2. The base's entries: same address first, then same site.
+        // 2. The base's entries: same address first (a pin's is where it was
+        // pinned), then — for a Saved tab, or a pin from an older session
+        // when the site leaves no doubt (one open entry, one such pin) — the
+        // same site. A guessed address is the site's one pin in `tabs`,
+        // never one of its others.
         for exact in [true, false] {
             for item in &list {
                 if key_for.contains_key(&item.tab_id) {
                     continue;
                 }
-                let s = stem(&item.space, item.pinned, &item.url);
-                if let Some(entry) = base.and_then(|b| {
-                    b.tabs.iter().find(|e| {
-                        !used.contains(&e.key)
-                            && e.key.starts_with(&format!("{s}|"))
-                            && (!exact || e.url == item.url)
-                    })
-                }) {
+                let s = format!("{}|", stem(&item.space, item.pinned, &place(item)));
+                let open: Vec<&KeptTab> = base_tabs
+                    .iter()
+                    .chain(base_extra.iter().filter(|_| exact && !guessed(item)))
+                    .filter(|e| !used.contains(&e.key) && e.key.starts_with(&s))
+                    .collect();
+                if !exact
+                    && item.pinned
+                    && (!guessed(item)
+                        || open.len() != 1
+                        || list
+                            .iter()
+                            .filter(|t| {
+                                t.pinned
+                                    && !key_for.contains_key(&t.tab_id)
+                                    && guessed(t)
+                                    && format!("{}|", stem(&t.space, true, &place(t))) == s
+                            })
+                            .count()
+                            != 1)
+                {
+                    continue;
+                }
+                if let Some(entry) = open.iter().find(|e| !exact || e.url == place(item)) {
                     key_for.insert(item.tab_id.clone(), entry.key.clone());
                     used.insert(entry.key.clone());
                 }
             }
         }
-        // 3. New ones: the site and the address.
+        // 3. New ones: the site and the address (a pin's, where it was pinned).
         for item in &list {
             if key_for.contains_key(&item.tab_id) {
                 continue;
             }
-            let s = stem(&item.space, item.pinned, &item.url);
-            let mut key = format!("{s}|{}", item.url);
+            let url = place(item);
+            let s = stem(&item.space, item.pinned, &url);
+            let mut key = format!("{s}|{url}");
             let mut n = 2;
             while used.contains(&key) {
-                key = format!("{s}|{}#{n}", item.url);
+                key = format!("{s}|{url}#{n}");
                 n += 1;
             }
             key_for.insert(item.tab_id.clone(), key.clone());
@@ -1698,7 +1755,7 @@ impl SyncEngine {
         if !changed.is_empty() {
             self.inner.browser.keep_keys(&changed);
         }
-        let mut tabs: Vec<KeptTab> = list
+        let tabs: Vec<KeptTab> = list
             .iter()
             .filter_map(|item| {
                 let key = key_for.get(&item.tab_id)?.clone();
@@ -1716,7 +1773,7 @@ impl SyncEngine {
                     None => KeptTab {
                         key,
                         space: item.space.clone(),
-                        url: item.url.clone(),
+                        url: place(item),
                         title: item.title.clone(),
                         pinned: item.pinned,
                         pin: item.pin.clone(),
@@ -1726,14 +1783,42 @@ impl SyncEngine {
                 })
             })
             .collect();
+        // One pin per site in `tabs`, which every build agrees on: the one
+        // synced there, else the lowest key not already one of its others;
+        // the site's others go in `extra`.
+        let primary: HashSet<&str> = base_tabs
+            .iter()
+            .filter(|t| t.pinned)
+            .map(|t| t.key.as_str())
+            .collect();
+        let other: HashSet<&str> = base_extra.iter().map(|t| t.key.as_str()).collect();
+        let mut lead: HashMap<String, String> = HashMap::new();
+        for t in tabs
+            .iter()
+            .filter(|t| t.pinned && !other.contains(t.key.as_str()))
+        {
+            let site = merge::site(&t.url);
+            if let Some(was) = lead.get(&site)
+                && (primary.contains(was.as_str())
+                    || (!primary.contains(t.key.as_str()) && *was < t.key))
+            {
+                continue;
+            }
+            lead.insert(site, t.key.clone());
+        }
+        let leads = |t: &KeptTab| lead.get(&merge::site(&t.url)) == Some(&t.key);
+        let (mut sent, others): (Vec<KeptTab>, Vec<KeptTab>) =
+            tabs.into_iter().partition(|t| !t.pinned || leads(t));
+        let extra = merge::extras(others, &[], &sent);
         // Sorted, not in row order: dragging a pin along the row is this
         // device's business.
-        tabs.sort_by(|a, b| a.key.cmp(&b.key));
+        sent.sort_by(|a, b| a.key.cmp(&b.key));
         SpacesDoc {
             v: 1,
             spaces: self.inner.browser.spaces(),
-            tabs,
+            tabs: sent,
             groups: self.inner.browser.groups(),
+            other_pins: merge::other_pins(extra, &[base.and_then(|b| b.other_pins.as_ref())]),
             extra: Default::default(),
         }
     }
@@ -1743,8 +1828,16 @@ impl SyncEngine {
     fn apply_spaces(&self, doc: &SpacesDoc, base: Option<&SpacesDoc>) {
         // Unfiled Saved copies of one address fold to one (Copper#237); the
         // copies open here close below, as gone from the document.
+        let tabs = merge::one_saved_per_address(merge::one_pin_per_site(
+            doc.tabs.clone(),
+            &HashSet::new(),
+        ));
+        // None: an older build's document, which says nothing of a site's
+        // other pins.
+        let says_extra = doc.other_pins.is_some();
+        let doc_extra = merge::extras(doc.other_pins.clone().unwrap_or_default(), &[], &tabs);
         let folded = SpacesDoc {
-            tabs: merge::one_saved_per_address(merge::one_pin_per_site(doc.tabs.clone())),
+            tabs,
             ..doc.clone()
         };
         let doc = &folded;
@@ -1771,8 +1864,24 @@ impl SyncEngine {
             }
         }
         let local = self.build_spaces(base);
-        let local_keys: HashSet<String> = local.tabs.iter().map(|t| t.key.clone()).collect();
-        let doc_keys: HashSet<&str> = doc.tabs.iter().map(|t| t.key.as_str()).collect();
+        let local_extra: HashSet<&str> = local
+            .other_pins
+            .iter()
+            .flatten()
+            .map(|t| t.key.as_str())
+            .collect();
+        let local_all: Vec<&KeptTab> = local
+            .tabs
+            .iter()
+            .chain(local.other_pins.iter().flatten())
+            .collect();
+        let local_keys: HashSet<String> = local_all.iter().map(|t| t.key.clone()).collect();
+        let doc_keys: HashSet<&str> = doc
+            .tabs
+            .iter()
+            .chain(&doc_extra)
+            .map(|t| t.key.as_str())
+            .collect();
         if !doc.spaces.is_empty() {
             browser.adopt_spaces(&doc.spaces);
         }
@@ -1785,20 +1894,37 @@ impl SyncEngine {
         });
         let live: HashSet<String> = self.live_kept().into_iter().map(|t| t.tab_id).collect();
         let base_keys: HashSet<&str> = base
-            .map(|b| b.tabs.iter().map(|t| t.key.as_str()).collect())
+            .map(|b| {
+                b.tabs
+                    .iter()
+                    .chain(b.other_pins.iter().flatten())
+                    .map(|t| t.key.as_str())
+                    .collect()
+            })
             .unwrap_or_default();
-        // A pin whose site the document still pins under another key is not
+        // A site's pin the document still pins under another key is not
         // gone: it takes that key below rather than closing and reopening.
+        // Nor is another pin at an address the document still pins.
         let doc_pin_sites: HashSet<String> = doc
             .tabs
             .iter()
             .filter(|t| t.pinned)
             .map(|t| merge::site(&t.url))
             .collect();
-        for t in &local.tabs {
+        let doc_pins: HashSet<&str> = doc
+            .tabs
+            .iter()
+            .chain(&doc_extra)
+            .filter(|t| t.pinned)
+            .map(|t| t.url.as_str())
+            .collect();
+        for t in &local_all {
+            let other = local_extra.contains(t.key.as_str());
             if !doc_keys.contains(t.key.as_str())
                 && base_keys.contains(t.key.as_str())
-                && !(t.pinned && doc_pin_sites.contains(&merge::site(&t.url)))
+                && !(other && !says_extra)
+                && !(t.pinned && doc_pins.contains(t.url.as_str()))
+                && !(t.pinned && !other && doc_pin_sites.contains(&merge::site(&t.url)))
                 && let Some(tab) = by_key.get(&t.key)
                 && live.contains(tab)
             {
@@ -1810,46 +1936,78 @@ impl SyncEngine {
         // the first time it wakes (and is quit before anything else syncs)
         // comes back as the same entry.
         let mut opened: Vec<(String, String)> = vec![];
-        // Pins are global, but older Macs keyed them by the space on screen,
-        // so a document can hold one pin under several spaces' keys (Mac:
-        // Copper#92). A pin for a site already pinned here is that pin: take
-        // its key when the pin's own is gone from the document, and never
-        // pin the site twice.
-        // shortcut: matched by host, so two pins on one site sync as one; upgrade when pins carry an id.
-        let host = |u: &str| is_web(u).and_then(|u| u.host_str().map(str::to_lowercase));
+        // Each pin here and where it was pinned (its entry's address).
         let mut keys_now = self.with(|s| s.tab_keys.clone());
-        let mut pinned_here: Vec<(String, Option<String>)> = self
+        let at: HashMap<&str, &str> = local_all
+            .iter()
+            .map(|t| (t.key.as_str(), t.url.as_str()))
+            .collect();
+        let mut pinned_here: Vec<(String, String)> = self
             .live_kept()
             .into_iter()
             .filter(|t| t.pinned)
-            .map(|t| (t.tab_id, host(&t.url)))
+            .map(|t| {
+                let url = keys_now
+                    .get(&t.tab_id)
+                    .and_then(|k| at.get(k.as_str()))
+                    .map_or(t.url, |u| u.to_string());
+                (t.tab_id, url)
+            })
             .collect();
-        for entry in &doc.tabs {
+        let others: HashSet<&str> = local_extra
+            .iter()
+            .copied()
+            .chain(doc_extra.iter().map(|t| t.key.as_str()))
+            .collect();
+        let take = |tab: &str,
+                    key: &str,
+                    keys_now: &mut HashMap<String, String>,
+                    opened: &mut Vec<(String, String)>| {
+            keys_now.insert(tab.to_string(), key.to_string());
+            self.with(|s| s.tab_keys.insert(tab.to_string(), key.to_string()));
+            opened.push((tab.to_string(), key.to_string()));
+        };
+        let new_tabs = doc.tabs.iter().map(|e| (e, false));
+        let new_extra = doc_extra.iter().filter(|e| e.pinned).map(|e| (e, true));
+        for (entry, is_extra) in new_tabs.chain(new_extra) {
             if local_keys.contains(&entry.key) {
                 continue;
             }
             let Some(url) = is_web(&entry.url) else {
                 continue;
             };
-            if entry.pinned
-                && let Some(site) = host(&entry.url)
-                && pinned_here
-                    .iter()
-                    .any(|(_, h)| h.as_deref() == Some(site.as_str()))
-            {
-                let free = pinned_here.iter().position(|(tab, h)| {
-                    h.as_deref() == Some(site.as_str())
-                        && keys_now
-                            .get(tab)
-                            .is_none_or(|k| !doc_keys.contains(k.as_str()))
-                });
-                if let Some(i) = free {
-                    let tab = pinned_here[i].0.clone();
-                    keys_now.insert(tab.clone(), entry.key.clone());
-                    self.with(|s| s.tab_keys.insert(tab.clone(), entry.key.clone()));
-                    opened.push((tab, entry.key.clone()));
+            if entry.pinned {
+                // Pinned here at its address: it, whatever it was filed as.
+                let unbound = |tab: &str, keys_now: &HashMap<String, String>| {
+                    keys_now
+                        .get(tab)
+                        .is_none_or(|k| !doc_keys.contains(k.as_str()))
+                };
+                if let Some((tab, _)) = pinned_here.iter().find(|(_, u)| *u == entry.url) {
+                    let tab = tab.clone();
+                    if unbound(&tab, &keys_now) {
+                        take(&tab, &entry.key, &mut keys_now, &mut opened);
+                    }
+                    continue;
                 }
-                continue;
+                // The site's one pin: else this site's pin synced under a key
+                // the document no longer holds (another build re-keyed it) —
+                // never one of the site's other pins, never one not synced yet.
+                let site = merge::site(&entry.url);
+                if !is_extra
+                    && let Some((tab, _)) = pinned_here.iter().find(|(tab, u)| {
+                        merge::site(u) == site
+                            && keys_now.get(tab).is_some_and(|k| {
+                                !doc_keys.contains(k.as_str())
+                                    && !others.contains(k.as_str())
+                                    && base_keys.contains(k.as_str())
+                            })
+                    })
+                {
+                    let tab = tab.clone();
+                    take(&tab, &entry.key, &mut keys_now, &mut opened);
+                    continue;
+                }
             }
             let pin = entry.pinned.then(|| {
                 entry.pin.clone().unwrap_or_else(|| {
@@ -1866,7 +2024,7 @@ impl SyncEngine {
                 self.with(|s| s.tab_keys.insert(tab.clone(), entry.key.clone()));
                 if pin.is_some() {
                     keys_now.insert(tab.clone(), entry.key.clone());
-                    pinned_here.push((tab.clone(), host(&entry.url)));
+                    pinned_here.push((tab.clone(), entry.url.clone()));
                 }
                 opened.push((tab, entry.key.clone()));
             }
@@ -1892,6 +2050,7 @@ impl SyncEngine {
             let filed: HashMap<&str, Option<&str>> = doc
                 .tabs
                 .iter()
+                .chain(&doc_extra)
                 .map(|t| (t.key.as_str(), t.group.as_deref()))
                 .collect();
             let keys = self.with(|s| s.tab_keys.clone());
@@ -2699,6 +2858,7 @@ mod tests {
     fn tab(id: &str, space: &str, url: &str, pin: Option<&str>, key: Option<&str>) -> LiveKept {
         LiveKept {
             group: None,
+            home: pin.is_some().then(|| url.to_string()),
             tab_id: id.into(),
             key: key.map(str::to_string),
             space: space.into(),
@@ -2806,6 +2966,7 @@ mod tests {
         let theirs = "a0000000-0000-4000-8000-00000000000a|saved|127.0.0.1|from-the-mac";
         let doc = SpacesDoc {
             groups: None,
+            other_pins: None,
             v: 1,
             spaces: vec![space(HOME, "Home"), space(WORK, "Work")],
             tabs: vec![
@@ -2979,6 +3140,7 @@ mod tests {
         let e = launch(dir.path(), &b);
         let before = SpacesDoc {
             groups: None,
+            other_pins: None,
             v: 1,
             spaces: vec![space(HOME, "Home"), space(WORK, "Work")],
             tabs: vec![],
@@ -3038,6 +3200,7 @@ mod tests {
         let e = launch(dir.path(), &b);
         let mut before = SpacesDoc {
             groups: None,
+            other_pins: None,
             v: 1,
             spaces: vec![space(HOME, "Home"), space(WORK, "Work")],
             tabs: vec![pin(mail_key.clone(), HOME, "https://mail.test/")],
@@ -3074,44 +3237,20 @@ mod tests {
     }
 
     #[test]
-    fn a_second_pin_for_a_site_closes_and_a_rekeyed_pin_stays_open() {
-        // What an older build left here: the same site pinned twice.
-        let dir = tempfile::tempdir().unwrap();
-        let key = |n: &str| {
-            format!(
-                "{}|pin|mail.test|https://mail.test/{n}",
-                HOME.to_lowercase()
-            )
-        };
-        let b = browser(vec![
-            tab(
-                "first",
-                HOME,
-                "https://mail.test/",
-                Some("M"),
-                Some(&key("")),
-            ),
-            tab(
-                "copy",
-                HOME,
-                "https://mail.test/u/1",
-                Some("M"),
-                Some(&key("u/1")),
-            ),
-        ]);
-        let e = launch(dir.path(), &b);
-        let built = build(&e);
-        let pins: Vec<&str> = built
-            .tabs
-            .iter()
-            .filter(|t| t.pinned)
-            .map(|t| t.key.as_str())
-            .collect();
-        assert_eq!(pins, vec![key("").as_str()]);
-        assert_eq!(keys(&b), vec![("first".into(), Some(key("")))]);
-
+    fn a_rekeyed_pin_stays_open() {
         // Another device's merge kept the site's pin under another key: the
         // pin here takes that key and stays open, never closed and reopened.
+        let dir = tempfile::tempdir().unwrap();
+        let key = format!("{}|pin|mail.test|https://mail.test/", HOME.to_lowercase());
+        let b = browser(vec![tab(
+            "first",
+            HOME,
+            "https://mail.test/",
+            Some("M"),
+            Some(&key),
+        )]);
+        let e = launch(dir.path(), &b);
+        let built = build(&e);
         synced(&e, 1, &built);
         let mut doc = built.clone();
         doc.tabs[0].key =
@@ -3123,6 +3262,351 @@ mod tests {
         );
     }
 
+    /// A pin entry under the first space (`HOME`), keyed by its address.
+    fn pin_at(url: &str, group: Option<&str>) -> KeptTab {
+        let host = url::Url::parse(url)
+            .unwrap()
+            .host_str()
+            .unwrap()
+            .to_string();
+        KeptTab {
+            key: format!("{}|pin|{host}|{url}", HOME.to_lowercase()),
+            space: HOME.into(),
+            url: url.into(),
+            title: url.into(),
+            pinned: true,
+            pin: Some("E".into()),
+            group: group.map(str::to_string),
+            extra: Default::default(),
+        }
+    }
+
+    fn spaces_doc(tabs: Vec<KeptTab>, extra: Option<Vec<KeptTab>>) -> SpacesDoc {
+        SpacesDoc {
+            v: 1,
+            spaces: vec![space(HOME, "Home"), space(WORK, "Work")],
+            tabs,
+            groups: None,
+            other_pins: extra,
+            extra: Default::default(),
+        }
+    }
+
+    /// The addresses pinned here, sorted.
+    fn pinned(b: &MemoryBrowser) -> Vec<String> {
+        let mut out: Vec<String> = b
+            .snapshot()
+            .kept
+            .into_iter()
+            .filter(|t| t.pinned)
+            .map(|t| t.url)
+            .collect();
+        out.sort();
+        out
+    }
+
+    const P: &str = "https://example.org/p";
+    const A: &str = "https://example.org/a";
+
+    #[test]
+    fn two_pins_on_one_host_stay_and_both_are_in_the_doc() {
+        // Mac #285: a second pin on a site already pinned closed within seconds.
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("p", HOME, P, Some("P"), None),
+            tab("a", HOME, A, Some("A"), None),
+        ]);
+        // /a browsed on before its first sync: it goes out where it was pinned.
+        b.edit(|s| s.kept[1].url = "https://example.org/a/next".into());
+        let e = launch(dir.path(), &b);
+        let doc = e.build_spaces(None).normalized();
+        assert_eq!(
+            b.snapshot().kept.len(),
+            2,
+            "a second pin on the site was closed"
+        );
+        assert!(doc.tabs[0].key.ends_with(&format!("|{A}")));
+        let urls = |d: &SpacesDoc| -> (Vec<String>, Vec<String>) {
+            (
+                d.tabs.iter().map(|t| t.url.clone()).collect(),
+                d.other_pins
+                    .iter()
+                    .flatten()
+                    .map(|t| t.url.clone())
+                    .collect(),
+            )
+        };
+        // One pin per site in `tabs` (what older builds read), the other in `extra`.
+        assert_eq!(urls(&doc), (vec![A.into()], vec![P.into()]));
+        synced(&e, 1, &doc);
+        // Browsing inside the second pin, and a relaunch: still two, the same doc.
+        b.edit(|s| s.kept[0].url = "https://example.org/elsewhere".into());
+        assert_eq!(build(&e), doc);
+        let b2 = relaunched(&b, 2);
+        let e2 = launch(dir.path(), &b2);
+        assert_eq!(build(&e2), doc);
+        assert_eq!(b2.snapshot().kept.len(), 2);
+        // The synced pin leads in `tabs` even when a lower key is pinned later.
+        b2.edit(|s| {
+            s.kept
+                .push(tab("0", HOME, "https://example.org/0", Some("0"), None))
+        });
+        let three = build(&e2);
+        assert_eq!(three.tabs[0].url, A);
+        assert_eq!(
+            urls(&three).1,
+            vec!["https://example.org/0".to_string(), P.into()]
+        );
+        // A merge with an unchanged server keeps all three, and losses see none.
+        let merged = merge::spaces(Some(&doc), &three, &doc);
+        assert_eq!(urls(&merged), urls(&three));
+        assert_eq!(Loss::between(&doc, &merged), Loss::default());
+        // Unpinning the second here sends its removal: `extra` empty, not None.
+        b2.edit(|s| s.kept.retain(|t| t.tab_id.starts_with('a')));
+        let one = build(&e2);
+        assert_eq!(one.other_pins, Some(vec![]));
+        assert_eq!(
+            Loss::between(&doc, &one).removed,
+            1,
+            "the brake must see a removed extra"
+        );
+    }
+
+    #[test]
+    fn a_copy_at_the_same_address_folds() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("first", HOME, P, Some("P"), None),
+            tab("copy", HOME, P, Some("P"), None),
+            tab("second", HOME, A, Some("A"), None),
+        ]);
+        let e = launch(dir.path(), &b);
+        let doc = build(&e);
+        let ids: Vec<String> = b.snapshot().kept.into_iter().map(|t| t.tab_id).collect();
+        assert_eq!(ids, vec!["first", "second"], "only the copy closes");
+        assert_eq!(doc.tabs.len() + doc.other_pins.iter().flatten().count(), 2);
+
+        // A copy browsed elsewhere is still a copy: it was pinned at /p.
+        let b = browser(vec![
+            tab("first", HOME, P, Some("P"), None),
+            tab("copy", HOME, "https://example.org/moved", Some("P"), None),
+        ]);
+        b.edit(|s| s.kept[1].home = Some(P.into()));
+        let e = launch(tempfile::tempdir().unwrap().path(), &b);
+        build(&e);
+        assert_eq!(pinned(&b), vec![P]);
+
+        // Pins from an older session (no address kept): two left at one page
+        // are copies of each other, never of a pin made there since; the
+        // survivor is the site's synced pin (Mac #285 review rounds 2 and 3).
+        let dir = tempfile::tempdir().unwrap();
+        let numeric = format!("{}|pin|example.org|0", HOME.to_lowercase());
+        let base = spaces_doc(
+            vec![KeptTab {
+                key: numeric.clone(),
+                ..pin_at(P, None)
+            }],
+            None,
+        );
+        let cur = "https://example.org/current";
+        let legacy = |id: &str| LiveKept {
+            home: None,
+            ..tab(id, HOME, cur, Some("E"), None)
+        };
+        let b = browser(vec![
+            legacy("old"),
+            legacy("old-copy"),
+            tab("new", HOME, cur, Some("C"), None),
+        ]);
+        let e = launch(dir.path(), &b);
+        synced(&e, 1, &base);
+        let doc = build(&e);
+        let kept = keys(&b);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept[0], ("old".into(), Some(numeric.clone())));
+        assert_eq!(doc.tabs, base.tabs);
+        assert_eq!(
+            doc.other_pins
+                .iter()
+                .flatten()
+                .map(|t| t.url.as_str())
+                .collect::<Vec<_>>(),
+            vec![cur]
+        );
+    }
+
+    #[test]
+    fn an_old_writers_doc_without_extra_never_deletes_a_local_extra() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("p", HOME, P, Some("E"), Some(&pin_at(P, None).key)),
+            tab("a", HOME, A, Some("E"), Some(&pin_at(A, None).key)),
+        ]);
+        let e = launch(dir.path(), &b);
+        let base = spaces_doc(vec![pin_at(P, None)], Some(vec![pin_at(A, None)]));
+        synced(&e, 1, &base);
+        assert_eq!(build(&e), base);
+        // An older build renamed a space and wrote the doc back: no `extra`.
+        let old = br#"{"v":1,"spaces":[{"id":"A0000000-0000-4000-8000-00000000000A","name":"Home 2"}],"tabs":[]}"#;
+        let mut old: SpacesDoc = serde_json::from_slice(old).unwrap();
+        old.tabs = base.tabs.clone();
+        assert_eq!(old.other_pins, None);
+        // Through the merge, and applied as it is (the pull's fast path).
+        let local = e.outgoing_spaces(Some(&base)).normalized();
+        let merged = merge::spaces(Some(&base), &local, &old);
+        assert_eq!(merged.other_pins, base.other_pins);
+        for doc in [&merged, &old] {
+            assert_eq!(Loss::between(&local, doc), Loss::default());
+            e.apply_spaces(doc, Some(&base));
+            assert_eq!(
+                pinned(&b),
+                vec![A, P],
+                "an older build's doc closed an extra"
+            );
+        }
+        // A new build's doc that dropped it does close it.
+        let gone = spaces_doc(vec![pin_at(P, None)], Some(vec![]));
+        e.apply_spaces(&gone, Some(&base));
+        assert_eq!(pinned(&b), vec![P]);
+    }
+
+    #[test]
+    fn an_incoming_extra_opens_beside_the_sites_pin_here() {
+        // The doc: /z the site's pin, /a another; this device has only /z.
+        let z = "https://example.org/z";
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![tab(
+            "z",
+            HOME,
+            z,
+            Some("E"),
+            Some(&pin_at(z, None).key),
+        )]);
+        let e = launch(dir.path(), &b);
+        let base = spaces_doc(vec![pin_at(z, None)], None);
+        synced(&e, 1, &base);
+        let doc = spaces_doc(vec![pin_at(z, None)], Some(vec![pin_at(A, None)]));
+        e.apply_spaces(&doc, Some(&base));
+        assert_eq!(pinned(&b), vec![A, z]);
+        let carried: BTreeMap<String, Option<String>> = keys(&b).into_iter().collect();
+        assert_eq!(carried["z"], Some(pin_at(z, None).key), "/z took /a's key");
+        synced(&e, 2, &doc);
+        assert_eq!(build(&e), doc);
+        // Applied again: nothing opens twice.
+        e.apply_spaces(&doc, Some(&doc));
+        assert_eq!(pinned(&b), vec![A, z]);
+    }
+
+    #[test]
+    fn a_joining_device_keeps_its_pins_and_binds_the_accounts() {
+        // The account's /p under the numeric key older Macs gave it, in its
+        // own Home; this device made its own Home with /a and /p.
+        let mine = "C0000000-0000-4000-8000-00000000000C";
+        let server_key = format!("{}|pin|example.org|0", HOME.to_lowercase());
+        let server = spaces_doc(
+            vec![KeptTab {
+                key: server_key.clone(),
+                ..pin_at(P, None)
+            }],
+            None,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let b = Arc::new(MemoryBrowser::new(MemoryState {
+            spaces: vec![space(mine, "Home")],
+            kept: vec![
+                tab("a", mine, A, Some("A"), None),
+                tab("p", mine, P, Some("P"), None),
+            ],
+            ..Default::default()
+        }));
+        let e = launch(dir.path(), &b);
+        // The first pull: no base.
+        let local = e.outgoing_spaces(None).normalized();
+        let merged = merge::spaces(None, &local, &server);
+        let all = |d: &SpacesDoc| -> Vec<(String, String)> {
+            let mut v: Vec<(String, String)> = d
+                .tabs
+                .iter()
+                .chain(d.other_pins.iter().flatten())
+                .map(|t| (t.url.clone(), t.key.clone()))
+                .collect();
+            v.sort();
+            v
+        };
+        // The account's pin keeps its site in `tabs`; /a is the other.
+        assert_eq!(merged.tabs, server.tabs);
+        assert_eq!(all(&merged).len(), 2, "{merged:?}");
+        e.apply_spaces(&merged, None);
+        synced(&e, 1, &server);
+        assert_eq!(pinned(&b), vec![A, P], "a pin was lost or copied");
+        let carried: BTreeMap<String, Option<String>> = keys(&b).into_iter().collect();
+        assert_eq!(
+            carried["p"],
+            Some(server_key.clone()),
+            "/p is not bound to the account's key"
+        );
+        // What it sends next is what it merged, and that settles.
+        let out = e.outgoing_spaces(Some(&server)).normalized();
+        assert_eq!(all(&out), all(&merged));
+        synced(&e, 2, &out);
+        assert_eq!(e.outgoing_spaces(Some(&out)).normalized(), out);
+    }
+
+    #[test]
+    fn extras_folders_survive_drift() {
+        use copper_core::cloud::CloudFolder;
+        let f = "F0000000-0000-4000-8000-0000000000A1";
+        let dir = tempfile::tempdir().unwrap();
+        let urls: Vec<String> = (0..11)
+            .map(|n| format!("https://example.org/{n:02}"))
+            .collect();
+        let b = browser(
+            urls.iter()
+                .enumerate()
+                .map(|(n, u)| {
+                    tab(
+                        &format!("t{n}"),
+                        HOME,
+                        u,
+                        Some("E"),
+                        Some(&pin_at(u, None).key),
+                    )
+                })
+                .collect(),
+        );
+        b.edit(|s| s.groups = Some(vec![]));
+        let e = launch(dir.path(), &b);
+        let mut base = spaces_doc(
+            vec![pin_at(&urls[0], Some(f))],
+            Some(urls[1..].iter().map(|u| pin_at(u, Some(f))).collect()),
+        );
+        base.groups = Some(vec![CloudFolder {
+            id: f.into(),
+            name: "Important".into(),
+            ..Default::default()
+        }]);
+        synced(&e, 3, &base);
+        // Filed in the base; unfiled here, with no intent: the base's filing goes out.
+        let out = e.outgoing_spaces(Some(&base)).normalized();
+        assert_eq!(out, base, "a drifted device unfiled the extras");
+        // Applying the base files them again here.
+        e.apply_spaces(&base, Some(&base));
+        assert!(
+            b.snapshot()
+                .kept
+                .iter()
+                .all(|t| t.group.as_deref() == Some(f))
+        );
+        // And eleven extras unfiled at once are held, both ways.
+        let mut unfiled = base.clone();
+        for t in unfiled.other_pins.iter_mut().flatten() {
+            t.group = None;
+        }
+        assert_eq!(Loss::between(&base, &unfiled).unfiled, 10);
+        unfiled.tabs[0].group = None;
+        assert!(Loss::between(&base, &unfiled).holds_out());
+    }
+
     #[test]
     fn folders_come_with_the_spaces_and_an_old_document_keeps_them() {
         use copper_core::cloud::CloudFolder;
@@ -3131,6 +3615,7 @@ mod tests {
         let e = launch(dir.path(), &b);
         let before = SpacesDoc {
             groups: None,
+            other_pins: None,
             v: 1,
             spaces: vec![space(HOME, "Home"), space(WORK, "Work")],
             tabs: vec![],

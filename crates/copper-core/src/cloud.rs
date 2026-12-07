@@ -220,6 +220,13 @@ pub struct SpacesDoc {
     /// device keeps its own — never read as "no folders".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<CloudFolder>>,
+    /// A site's other pins (two Google accounts), on the wire as `extra`
+    /// (`CloudDocs.Spaces.extra`): `tabs` keeps one pin per site, which every
+    /// build agrees on, and the rest travel here. `None` in a document from
+    /// an older build, which says nothing of other pins — never read as "no
+    /// other pins"; `Some(vec![])` is "none".
+    #[serde(rename = "extra", default, skip_serializing_if = "Option::is_none")]
+    pub other_pins: Option<Vec<KeptTab>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

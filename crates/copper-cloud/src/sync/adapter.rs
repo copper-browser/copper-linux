@@ -35,6 +35,10 @@ pub struct LiveKept {
     pub pin: Option<String>,
     /// The folder it is filed in (`groups.json` id), if any.
     pub group: Option<String>,
+    /// A pin: the address it was pinned at, if the browser kept it
+    /// (`copper_core::browser::PINNED_AT`); `None` for a pin from an older
+    /// session, and for a Saved tab.
+    pub home: Option<String>,
 }
 
 /// A place as history keeps it.
@@ -213,6 +217,7 @@ impl BrowserState for MemoryBrowser {
             title: title.to_string(),
             pin: pin.map(str::to_string),
             group: None,
+            home: pin.is_some().then(|| url.to_string()),
         });
         Some(id)
     }

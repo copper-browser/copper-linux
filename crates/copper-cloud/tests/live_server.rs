@@ -244,6 +244,7 @@ fn kept(tab: &str, space: &str, url: &str, title: &str, pin: Option<&str>) -> Li
         title: title.into(),
         pin: pin.map(str::to_string),
         group: None,
+        home: pin.is_some().then(|| url.to_string()),
     }
 }
 

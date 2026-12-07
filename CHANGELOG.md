@@ -7,6 +7,14 @@ release dates.
 
 ### Fixed
 
+- **Every pin syncs, two on one site too.** With Copper Cloud syncing
+  spaces, a site synced one pin, and pinning a second page of a site already
+  pinned (a second Gmail, two Google Docs) closed that pin within seconds. A
+  site's other pins now sync beside its first (the spaces document's
+  `extra`), matched by the address each was pinned at (kept in the session,
+  so browsing or a relaunch doesn't change it); only real copies (the same
+  address) fold. Copper from before this version doesn't show them and
+  can't remove them (Mac #285).
 - **Edits made while Copper Cloud is out of reach sync when it is back.** A
   bookmark, a deleted bookmark or a setting changed while offline stayed on
   this computer until the next change here: a reconnect pulled what was new

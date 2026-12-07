@@ -135,6 +135,12 @@ pub fn kept_in(b: &Browser) -> Vec<LiveKept> {
             title: t.title.clone(),
             pin: t.pin.clone(),
             group: t.group.clone(),
+            home: t
+                .extra
+                .get(copper_core::browser::PINNED_AT)
+                .and_then(Value::as_str)
+                .filter(|u| is_web(u))
+                .map(str::to_string),
         });
     }
     for space in b.spaces() {
@@ -151,6 +157,7 @@ pub fn kept_in(b: &Browser) -> Vec<LiveKept> {
                 title: t.title.clone(),
                 pin: None,
                 group: t.group.clone(),
+                home: None,
             });
         }
     }

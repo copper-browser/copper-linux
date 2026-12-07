@@ -36,6 +36,10 @@ pub use tidy::restored;
 /// How many closed tabs ⌘⇧T remembers.
 pub const CLOSED_CAP: usize = 12;
 
+/// The session-entry key ([`Tab::extra`]) for the address a pin was pinned
+/// at — the Mac's `Session.Entry.home`. A pin from an older session has none.
+pub const PINNED_AT: &str = "home";
+
 /// A tab's id: an uppercase UUID, fresh each run.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(pub String);
@@ -1100,6 +1104,10 @@ impl Browser {
         if let Some(t) = self.tabs.get_mut(id) {
             t.pin = Some(letter);
             t.saved = true;
+            // Where it was pinned, kept in its session entry: cloud sync tells
+            // a copy from a second pin on the site by it, after browsing too.
+            t.extra
+                .insert(PINNED_AT.into(), Value::String(t.url.clone()));
         }
         self.changed(BrowserEvent::TabChanged(id.clone()));
         self.changed(BrowserEvent::RowChanged { space: None });
@@ -1117,6 +1125,7 @@ impl Browser {
         if let Some(t) = self.tabs.get_mut(id) {
             t.pin = None;
             t.space = current.clone();
+            t.extra.remove(PINNED_AT);
         }
         if let Some(row) = self.row_mut(&current) {
             row.tabs.insert(0, id.clone());
@@ -1852,5 +1861,23 @@ mod tests {
         assert!(!b.rekey_space("missing", "X"));
         let shape = b.to_session();
         assert_eq!(shape.space.as_deref(), Some(new));
+    }
+
+    #[test]
+    fn a_pin_keeps_where_it_was_pinned_across_browsing_and_a_relaunch() {
+        let mut b = Browser::new();
+        let p = b.open_tab("https://example.org/a", opts(false));
+        b.pin(&p, None);
+        b.update_tab(&p, |t| t.url = "https://example.org/elsewhere".into());
+        let at = |b: &Browser, id: &TabId| b.tab(id).and_then(|t| t.extra.get(PINNED_AT).cloned());
+        assert_eq!(at(&b, &p), Some(Value::from("https://example.org/a")));
+        let again = Browser::from_session(&b.to_session());
+        let restored = again.pins()[0].id.clone();
+        assert_eq!(
+            at(&again, &restored),
+            Some(Value::from("https://example.org/a"))
+        );
+        b.unpin(&p);
+        assert_eq!(at(&b, &p), None);
     }
 }
