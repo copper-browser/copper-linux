@@ -7,6 +7,12 @@ release dates.
 
 ### Fixed
 
+- **Edits made while Copper Cloud is out of reach sync when it is back.** A
+  bookmark, a deleted bookmark or a setting changed while offline stayed on
+  this computer until the next change here: a reconnect pulled what was new
+  but sent nothing. A reconnect now pulls, then sends what changed here
+  (history only once its backoff allows, so a stream that keeps reconnecting
+  doesn't hammer a cloud refusing it) (Mac #275).
 - **Picking a saved account replaces what the name box holds.** A few letters
   typed to narrow the list, or another account picked a moment before, used
   to stay in the box beside the picked account's password; now the picked
