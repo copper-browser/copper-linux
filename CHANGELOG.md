@@ -5,6 +5,10 @@ release dates.
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-07
+
+Sync fixes: every pin syncs, offline edits sync on reconnect, and a saved-account pick replaces the name box.
+
 ### Fixed
 
 - **Every pin syncs, two on one site too.** With Copper Cloud syncing
