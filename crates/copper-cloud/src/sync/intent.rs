@@ -178,6 +178,7 @@ pub fn outgoing(
             .collect(),
         &all,
         &local.tabs,
+        &HashSet::new(),
     );
     local.other_pins = merge::other_pins(extra, &[had.as_ref(), base.other_pins.as_ref()]);
     if let (Some(folders), Some(was)) = (local.groups.as_mut(), base.groups.as_ref()) {
@@ -226,12 +227,12 @@ impl Loss {
             .collect();
         let after_by: HashMap<&str, &KeptTab> =
             after_all.iter().map(|t| (t.key.as_str(), *t)).collect();
-        // A pin keyed afresh (the first space changed) is still pinned at its address.
-        let pinned: HashSet<&str> = after_all
-            .iter()
-            .filter(|t| t.pinned)
-            .map(|t| t.url.as_str())
-            .collect();
+        // A pin keyed afresh (the first space changed) is still pinned at its
+        // address; filed there, if any pin at that address is.
+        let mut pinned: HashMap<&str, bool> = HashMap::new();
+        for t in after_all.iter().filter(|t| t.pinned) {
+            *pinned.entry(t.url.as_str()).or_default() |= t.group.is_some();
+        }
         // A copy folded away (merge::one_saved_per_address) takes nothing:
         // its address is still kept.
         let still: HashSet<String> = after
@@ -243,7 +244,11 @@ impl Loss {
         let mut loss = Loss::default();
         for t in &before_all {
             match after_by.get(t.key.as_str()) {
-                None if t.pinned && pinned.contains(t.url.as_str()) => {}
+                None if t.pinned && pinned.contains_key(t.url.as_str()) => {
+                    if t.group.is_some() && !pinned[t.url.as_str()] {
+                        loss.unfiled += 1;
+                    }
+                }
                 None if !t.pinned && t.group.is_none() && still.contains(&merge::address(t)) => {}
                 None => loss.removed += 1,
                 Some(now) if t.group.is_some() && now.group.is_none() => loss.unfiled += 1,

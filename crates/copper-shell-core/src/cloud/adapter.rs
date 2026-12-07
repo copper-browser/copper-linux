@@ -12,7 +12,7 @@ use crate::main_loop::MainLoop;
 use crate::shell::Shell;
 use copper_cloud::sync::{BrowserState, LiveKept, LocalVisit};
 use copper_core::bookmarks::Bookmark;
-use copper_core::browser::OpenOptions;
+use copper_core::browser::{OpenOptions, PINNED_AT};
 use copper_core::cloud::{CloudFolder, OpenTab};
 use copper_core::session::Space;
 use copper_core::{Browser, Tab, TabId};
@@ -111,6 +111,25 @@ pub fn keep_keys_in(b: &mut Browser, keys: &[(String, String)]) -> usize {
     n
 }
 
+/// Keep each pin's canonical address on it as where it was pinned
+/// (`(tab id, url)`); tabs gone or no longer pinned since are skipped. How
+/// many changed.
+pub fn keep_homes_in(b: &mut Browser, homes: &[(String, String)]) -> usize {
+    let mut n = 0;
+    for (tab, url) in homes {
+        let id = TabId(tab.clone());
+        let Some(t) = b.tab(&id) else { continue };
+        if !t.is_pinned() || t.extra.get(PINNED_AT).and_then(Value::as_str) == Some(url.as_str()) {
+            continue;
+        }
+        b.update_tab(&id, |t| {
+            t.extra.insert(PINNED_AT.into(), Value::String(url.clone()));
+        });
+        n += 1;
+    }
+    n
+}
+
 /// The pinned and Saved web tabs, pins first, then each space's row.
 pub fn kept<P: Platform>(shell: &Shell<P>) -> Vec<LiveKept> {
     kept_in(&shell.browser())
@@ -137,7 +156,7 @@ pub fn kept_in(b: &Browser) -> Vec<LiveKept> {
             group: t.group.clone(),
             home: t
                 .extra
-                .get(copper_core::browser::PINNED_AT)
+                .get(PINNED_AT)
                 .and_then(Value::as_str)
                 .filter(|u| is_web(u))
                 .map(str::to_string),
@@ -269,6 +288,13 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
         let keys = keys.to_vec();
         apply::<P, _, _>(move |s| {
             s.with_browser(|b| keep_keys_in(b, &keys));
+        });
+    }
+
+    fn keep_homes(&self, homes: &[(String, String)]) {
+        let homes = homes.to_vec();
+        apply::<P, _, _>(move |s| {
+            s.with_browser(|b| keep_homes_in(b, &homes));
         });
     }
 
@@ -434,6 +460,32 @@ mod tests {
         // Navigating doesn't touch it.
         b.set_url(&saved, "http://localhost:8080/landed");
         assert_eq!(of(&saved), carried_key(b.tab(&saved).unwrap()));
+    }
+
+    #[test]
+    fn a_pins_resolved_home_is_kept_without_repinning_and_outlasts_a_relaunch() {
+        let (mut b, saved, pin) = keep_one();
+        // An older session's pin: no home.
+        b.update_tab(&pin, |t| {
+            t.extra.remove(PINNED_AT);
+        });
+        b.set_url(&pin, "https://mail.test/inbox");
+        b.take_events();
+        let letter = b.tab(&pin).unwrap().pin.clone();
+        let homes = vec![
+            (pin.0.clone(), "https://mail.test/".to_string()),
+            (saved.0.clone(), "http://127.0.0.1:8080/r".to_string()),
+        ];
+        assert_eq!(keep_homes_in(&mut b, &homes), 1, "a Saved tab gets none");
+        assert_eq!(keep_homes_in(&mut b, &homes), 0);
+        assert_eq!(b.tab(&pin).unwrap().pin, letter, "re-pinned");
+        assert_eq!(b.tab(&pin).unwrap().url, "https://mail.test/inbox");
+        let text = serde_json::to_string(&b.to_session()).unwrap();
+        let again = Browser::from_session(&serde_json::from_str(&text).unwrap());
+        let live = kept_in(&again);
+        let p = live.iter().find(|k| k.pinned).unwrap();
+        assert_eq!(p.home.as_deref(), Some("https://mail.test/"));
+        assert_eq!(live.iter().find(|k| !k.pinned).unwrap().home, None);
     }
 
     #[test]

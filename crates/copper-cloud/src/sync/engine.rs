@@ -1755,6 +1755,21 @@ impl SyncEngine {
         if !changed.is_empty() {
             self.inner.browser.keep_keys(&changed);
         }
+        // A pin the base names (a legacy one matched, one adopted) keeps that
+        // address as where it was pinned, so it outlasts the base entry (an
+        // older writer drops `extra`). Only what the base resolved, never a guess.
+        let homes: Vec<(String, String)> = list
+            .iter()
+            .filter(|item| item.pinned)
+            .filter_map(|item| {
+                let was = base_by.get(key_for.get(&item.tab_id)?.as_str())?;
+                (item.home.as_ref() != Some(&was.url))
+                    .then(|| (item.tab_id.clone(), was.url.clone()))
+            })
+            .collect();
+        if !homes.is_empty() {
+            self.inner.browser.keep_homes(&homes);
+        }
         let tabs: Vec<KeptTab> = list
             .iter()
             .filter_map(|item| {
@@ -1809,7 +1824,7 @@ impl SyncEngine {
         let leads = |t: &KeptTab| lead.get(&merge::site(&t.url)) == Some(&t.key);
         let (mut sent, others): (Vec<KeptTab>, Vec<KeptTab>) =
             tabs.into_iter().partition(|t| !t.pinned || leads(t));
-        let extra = merge::extras(others, &[], &sent);
+        let extra = merge::extras(others, &[], &sent, &HashSet::new());
         // Sorted, not in row order: dragging a pin along the row is this
         // device's business.
         sent.sort_by(|a, b| a.key.cmp(&b.key));
@@ -1835,7 +1850,12 @@ impl SyncEngine {
         // None: an older build's document, which says nothing of a site's
         // other pins.
         let says_extra = doc.other_pins.is_some();
-        let doc_extra = merge::extras(doc.other_pins.clone().unwrap_or_default(), &[], &tabs);
+        let doc_extra = merge::extras(
+            doc.other_pins.clone().unwrap_or_default(),
+            &[],
+            &tabs,
+            &HashSet::new(),
+        );
         let folded = SpacesDoc {
             tabs,
             ..doc.clone()
@@ -3550,6 +3570,144 @@ mod tests {
         assert_eq!(all(&out), all(&merged));
         synced(&e, 2, &out);
         assert_eq!(e.outgoing_spaces(Some(&out)).normalized(), out);
+    }
+
+    /// Every pinned address in a document, sorted.
+    fn all_pins(d: &SpacesDoc) -> Vec<String> {
+        let mut v: Vec<String> = d
+            .tabs
+            .iter()
+            .chain(d.other_pins.iter().flatten())
+            .map(|t| t.url.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_legacy_extra_keeps_its_address_after_an_old_writer() {
+        // Review round 1, blocker 1: a pin from an older session (no home)
+        // joins the account's /p as its extra /a, browses on, relaunches
+        // offline; an older writer then drops `extra` from the base.
+        let out = |e: &SyncEngine| {
+            let b = e.base::<SpacesDoc>("spaces");
+            e.outgoing_spaces(b.as_ref()).normalized()
+        };
+        let legacy = LiveKept {
+            home: None,
+            ..tab("a", HOME, A, Some("E"), None)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![legacy]);
+        let e = launch(dir.path(), &b);
+        let numeric = KeptTab {
+            key: format!("{}|pin|example.org|0", HOME.to_lowercase()),
+            ..pin_at(P, None)
+        };
+        let doc = merge::spaces(None, &out(&e), &spaces_doc(vec![numeric], None));
+        e.apply_spaces(&doc, None);
+        synced(&e, 1, &doc);
+        assert_eq!(out(&e), doc);
+        // The base named it: that address is now where it was pinned.
+        let home = |b: &MemoryBrowser| b.snapshot().kept[0].home.clone();
+        assert_eq!(home(&b).as_deref(), Some(A));
+        let current = "https://example.org/current";
+        b.edit(|s| s.kept[0].url = current.into());
+        assert_eq!(out(&e), doc, "browsing in the extra changed the document");
+        let b2 = relaunched(&b, 2);
+        let e2 = launch(dir.path(), &b2);
+        assert_eq!(out(&e2), doc);
+        // The pull fast path (local == base): apply the old writer's
+        // document, then save it as the base.
+        let mut old = spaces_doc(doc.tabs.clone(), None);
+        old.spaces[0].name = "Home renamed by old writer".into();
+        e2.apply_spaces(&old, Some(&doc));
+        synced(&e2, 2, &old);
+        let sent = out(&e2);
+        assert_eq!(
+            all_pins(&sent),
+            all_pins(&doc),
+            "an old writer changed the legacy extra's address"
+        );
+        let third = browser(vec![]);
+        let td = tempfile::tempdir().unwrap();
+        launch(td.path(), &third).apply_spaces(&sent, None);
+        assert_eq!(
+            pinned(&third),
+            vec![A, P],
+            "a joining device opens the wrong page"
+        );
+        // Never a guess: a legacy pin the base doesn't name keeps no home.
+        let b3 = browser(vec![LiveKept {
+            home: None,
+            ..tab("g", HOME, "https://guess.test/x", Some("G"), None)
+        }]);
+        let d3 = tempfile::tempdir().unwrap();
+        build(&launch(d3.path(), &b3));
+        assert_eq!(home(&b3), None);
+    }
+
+    #[test]
+    fn a_joining_copy_under_another_first_space_keeps_the_accounts_folder() {
+        // Review round 1, blocker 2: the account files its extra /a under
+        // Home-first keys; a joining device orders Work first, so its own
+        // unfiled /a is keyed (after the rename) under Work, sorting lower.
+        use copper_core::cloud::CloudFolder;
+        let hi = "F0000000-0000-4000-8000-000000000001";
+        let lo = "10000000-0000-4000-8000-000000000001";
+        let folder = "D0000000-0000-4000-8000-000000000001";
+        let under = |u: &str, s: &str, g: Option<&str>| KeptTab {
+            key: format!("{}|pin|example.org|{u}", s.to_lowercase()),
+            space: s.into(),
+            ..pin_at(u, g)
+        };
+        let server = SpacesDoc {
+            v: 1,
+            spaces: vec![space(hi, "Home"), space(lo, "Work")],
+            tabs: vec![under(P, hi, None)],
+            other_pins: Some(vec![under(A, hi, Some(folder))]),
+            groups: Some(vec![CloudFolder {
+                id: folder.into(),
+                name: "Important".into(),
+                ..Default::default()
+            }]),
+            extra: Default::default(),
+        };
+        let mine_work = "20000000-0000-4000-8000-000000000001";
+        let mine_home = "30000000-0000-4000-8000-000000000001";
+        let b = Arc::new(MemoryBrowser::new(MemoryState {
+            spaces: vec![space(mine_work, "Work"), space(mine_home, "Home")],
+            kept: vec![tab("a", mine_work, A, Some("E"), None)],
+            ..Default::default()
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let e = launch(dir.path(), &b);
+        let merged = merge::spaces(None, &e.outgoing_spaces(None).normalized(), &server);
+        assert_eq!(
+            merged.other_pins, server.other_pins,
+            "the account's extra was replaced"
+        );
+        assert_eq!(Loss::between(&server, &merged), Loss::default());
+        // The filed device keeps its membership.
+        let s_a = &server.other_pins.as_ref().unwrap()[0];
+        let remote = browser(vec![
+            tab("p", hi, P, Some("E"), Some(&server.tabs[0].key)),
+            tab("a", hi, A, Some("E"), Some(&s_a.key)),
+        ]);
+        remote.edit(|s| {
+            s.spaces = server.spaces.clone();
+            s.groups = server.groups.clone();
+            s.kept[1].group = Some(folder.into());
+        });
+        let rd = tempfile::tempdir().unwrap();
+        let re = launch(rd.path(), &remote);
+        synced(&re, 1, &server);
+        re.apply_spaces(&merged, Some(&server));
+        assert_eq!(remote.snapshot().kept[1].group.as_deref(), Some(folder));
+        // And a same-address rekey that drops the folder counts as an unfiling.
+        let mut unfiled = server.clone();
+        unfiled.other_pins = Some(vec![under(A, lo, None)]);
+        assert_eq!(Loss::between(&server, &unfiled).unfiled, 1);
     }
 
     #[test]

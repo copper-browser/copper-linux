@@ -176,8 +176,16 @@ pub fn one_pin_per_site(tabs: Vec<KeptTab>, prefer: &HashSet<String>) -> Vec<Kep
 
 /// A site's other pins, after [`one_pin_per_site`] kept one: `extra`, plus
 /// any pin it folded away (`folded`: the list before folding), less real
-/// copies (an address `kept` already pins) — sorted by key.
-pub fn extras(extra: Vec<KeptTab>, folded: &[KeptTab], kept: &[KeptTab]) -> Vec<KeptTab> {
+/// copies (an address `kept` already pins) — sorted by key. Of two at one
+/// address, a `prefer` key (the server's) stays, as in [`one_pin_per_site`]:
+/// a joining copy keyed under another first space never replaces the
+/// account's, folder and all.
+pub fn extras(
+    extra: Vec<KeptTab>,
+    folded: &[KeptTab],
+    kept: &[KeptTab],
+    prefer: &HashSet<String>,
+) -> Vec<KeptTab> {
     let keys: HashSet<&str> = kept.iter().map(|t| t.key.as_str()).collect();
     let mut seen: HashSet<String> = kept
         .iter()
@@ -185,16 +193,19 @@ pub fn extras(extra: Vec<KeptTab>, folded: &[KeptTab], kept: &[KeptTab]) -> Vec<
         .map(|t| t.url.clone())
         .collect();
     let mut all: Vec<KeptTab> = extra.into_iter().chain(folded.iter().cloned()).collect();
-    all.sort_by(|a, b| a.key.cmp(&b.key));
+    all.sort_by_key(|t| (!prefer.contains(&t.key), t.key.clone()));
     let mut taken: HashSet<String> = HashSet::new();
-    all.into_iter()
+    let mut out: Vec<KeptTab> = all
+        .into_iter()
         .filter(|t| {
             t.pinned
                 && !keys.contains(t.key.as_str())
                 && taken.insert(t.key.clone())
                 && seen.insert(t.url.clone())
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
 }
 
 /// `Some(extra)`, or `None` when it is empty and every document it came from
@@ -286,7 +297,13 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
     .into_iter()
     .filter(|t| alive.contains(&uuid_key(&t.space)))
     .collect();
-    let extra = extras(extra, &merged, &tabs);
+    let server_extra: HashSet<String> = server
+        .other_pins
+        .iter()
+        .flatten()
+        .map(|t| t.key.clone())
+        .collect();
+    let extra = extras(extra, &merged, &tabs, &server_extra);
     SpacesDoc {
         v: 1,
         spaces,
