@@ -35,6 +35,10 @@ pub struct LiveKept {
     pub pin: Option<String>,
     /// The folder it is filed in (`groups.json` id), if any.
     pub group: Option<String>,
+    /// A pin: the address it was pinned at, if the browser kept it
+    /// (`copper_core::browser::PINNED_AT`); `None` for a pin from an older
+    /// session, and for a Saved tab.
+    pub home: Option<String>,
 }
 
 /// A place as history keeps it.
@@ -76,6 +80,10 @@ pub trait BrowserState: Send + Sync {
     /// across launches (the app: the tab's `session.json` entry), and hand it
     /// back as [`LiveKept::key`]. Not a change to push.
     fn keep_keys(&self, keys: &[(String, String)]);
+    /// Keep each pin's canonical address (`(tab id, url)`) as where it was
+    /// pinned (`copper_core::browser::PINNED_AT`), handed back as
+    /// [`LiveKept::home`]. Doesn't re-pin or move it; not a change to push.
+    fn keep_homes(&self, homes: &[(String, String)]);
     /// The folders kept tabs are filed in, in order (`groups.json`); `None`
     /// for a browser that keeps none, which then sends no `groups`.
     fn groups(&self) -> Option<Vec<CloudFolder>> {
@@ -213,6 +221,7 @@ impl BrowserState for MemoryBrowser {
             title: title.to_string(),
             pin: pin.map(str::to_string),
             group: None,
+            home: pin.is_some().then(|| url.to_string()),
         });
         Some(id)
     }
@@ -228,6 +237,15 @@ impl BrowserState for MemoryBrowser {
         for (tab, key) in keys {
             if let Some(t) = s.kept.iter_mut().find(|t| &t.tab_id == tab) {
                 t.key = Some(key.clone());
+            }
+        }
+    }
+
+    fn keep_homes(&self, homes: &[(String, String)]) {
+        let mut s = self.lock();
+        for (tab, url) in homes {
+            if let Some(t) = s.kept.iter_mut().find(|t| &t.tab_id == tab && t.pinned) {
+                t.home = Some(url.clone());
             }
         }
     }

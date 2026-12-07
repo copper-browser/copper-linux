@@ -106,42 +106,81 @@ pub fn outgoing(
     intents: &SpacesIntents,
 ) -> SpacesDoc {
     let Some(base) = base else { return local };
-    let base_by: HashMap<&str, &KeptTab> = base.tabs.iter().map(|t| (t.key.as_str(), t)).collect();
-    for t in &mut local.tabs {
+    let no_extra = vec![];
+    let base_extra = base.other_pins.as_ref().unwrap_or(&no_extra);
+    let base_by: HashMap<&str, &KeptTab> = base
+        .tabs
+        .iter()
+        .chain(base_extra)
+        .map(|t| (t.key.as_str(), t))
+        .collect();
+    for t in local
+        .tabs
+        .iter_mut()
+        .chain(local.other_pins.iter_mut().flatten())
+    {
         if let Some(was) = base_by.get(t.key.as_str())
             && !intents.filed.contains_key(&t.key)
         {
             t.group = was.group.clone();
         }
     }
-    let mine: HashSet<String> = local.tabs.iter().map(|t| t.key.clone()).collect();
+    let mine: HashSet<String> = local
+        .tabs
+        .iter()
+        .chain(local.other_pins.iter().flatten())
+        .map(|t| t.key.clone())
+        .collect();
     let spaces: HashSet<String> = local
         .spaces
         .iter()
         .map(|s| s.id.to_ascii_uppercase())
         .collect();
+    // A pin pinned here at the same address under another key is that pin.
     let pinned: HashSet<String> = local
         .tabs
         .iter()
+        .chain(local.other_pins.iter().flatten())
         .filter(|t| t.pinned)
-        .map(|t| merge::site(&t.url))
+        .map(|t| t.url.clone())
         .collect();
-    let back: Vec<KeptTab> = base
+    let back = |list: &[KeptTab]| -> Vec<KeptTab> {
+        list.iter()
+            .filter(|was| {
+                !mine.contains(&was.key)
+                    && !intents.removed.contains_key(&was.key)
+                    // A space deleted here takes its tabs with it.
+                    && (spaces.is_empty() || spaces.contains(&was.space.to_ascii_uppercase()))
+                    && !(was.pinned && pinned.contains(&was.url))
+            })
+            .cloned()
+            .collect()
+    };
+    let (back_tabs, back_extra) = (back(&base.tabs), back(base_extra));
+    local.tabs.extend(back_tabs);
+    // One pin per site in `tabs`, the base's keeping its site; the others,
+    // missing here or not, are the site's other pins.
+    let all = std::mem::take(&mut local.tabs);
+    let prefer: HashSet<String> = base
         .tabs
         .iter()
-        .filter(|was| {
-            !mine.contains(&was.key)
-                && !intents.removed.contains_key(&was.key)
-                // A space deleted here takes its tabs with it.
-                && (spaces.is_empty() || spaces.contains(&was.space.to_ascii_uppercase()))
-                // One pin per site: a pin for a site pinned here under another key is that pin.
-                && !(was.pinned && pinned.contains(&merge::site(&was.url)))
-        })
-        .cloned()
+        .filter(|t| t.pinned)
+        .map(|t| t.key.clone())
         .collect();
-    local.tabs.extend(back);
-    local.tabs = merge::one_saved_per_address(std::mem::take(&mut local.tabs));
+    local.tabs = merge::one_saved_per_address(merge::one_pin_per_site(all.clone(), &prefer));
     local.tabs.sort_by(|a, b| a.key.cmp(&b.key));
+    let had = local.other_pins.take();
+    let extra = merge::extras(
+        had.clone()
+            .unwrap_or_default()
+            .into_iter()
+            .chain(back_extra)
+            .collect(),
+        &all,
+        &local.tabs,
+        &HashSet::new(),
+    );
+    local.other_pins = merge::other_pins(extra, &[had.as_ref(), base.other_pins.as_ref()]);
     if let (Some(folders), Some(was)) = (local.groups.as_mut(), base.groups.as_ref()) {
         let have: HashSet<String> = folders.iter().map(|f| f.id.to_ascii_uppercase()).collect();
         for (i, f) in was.iter().enumerate() {
@@ -167,15 +206,33 @@ pub struct Loss {
 
 impl Loss {
     pub fn between(before: &SpacesDoc, after: &SpacesDoc) -> Loss {
-        let after_by: HashMap<&str, &KeptTab> =
-            after.tabs.iter().map(|t| (t.key.as_str(), t)).collect();
-        // A pin keyed afresh (the first space changed) is still pinned.
-        let pinned: HashSet<String> = after
+        // A site's other pins count too; moving between `tabs` and `extra`
+        // is no loss, and a document without them (an older build's) drops none.
+        let after_all: Vec<&KeptTab> = after
             .tabs
             .iter()
-            .filter(|t| t.pinned)
-            .map(|t| merge::site(&t.url))
+            .chain(after.other_pins.iter().flatten())
             .collect();
+        let before_all: Vec<&KeptTab> = before
+            .tabs
+            .iter()
+            .chain(
+                after
+                    .other_pins
+                    .as_ref()
+                    .and(before.other_pins.as_ref())
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect();
+        let after_by: HashMap<&str, &KeptTab> =
+            after_all.iter().map(|t| (t.key.as_str(), *t)).collect();
+        // A pin keyed afresh (the first space changed) is still pinned at its
+        // address; filed there, if any pin at that address is.
+        let mut pinned: HashMap<&str, bool> = HashMap::new();
+        for t in after_all.iter().filter(|t| t.pinned) {
+            *pinned.entry(t.url.as_str()).or_default() |= t.group.is_some();
+        }
         // A copy folded away (merge::one_saved_per_address) takes nothing:
         // its address is still kept.
         let still: HashSet<String> = after
@@ -185,9 +242,13 @@ impl Loss {
             .map(merge::address)
             .collect();
         let mut loss = Loss::default();
-        for t in &before.tabs {
+        for t in &before_all {
             match after_by.get(t.key.as_str()) {
-                None if t.pinned && pinned.contains(&merge::site(&t.url)) => {}
+                None if t.pinned && pinned.contains_key(t.url.as_str()) => {
+                    if t.group.is_some() && !pinned[t.url.as_str()] {
+                        loss.unfiled += 1;
+                    }
+                }
                 None if !t.pinned && t.group.is_none() && still.contains(&merge::address(t)) => {}
                 None => loss.removed += 1,
                 Some(now) if t.group.is_some() && now.group.is_none() => loss.unfiled += 1,
@@ -196,15 +257,13 @@ impl Loss {
         }
         if let (Some(was), Some(now)) = (&before.groups, &after.groups) {
             let now: HashSet<String> = now.iter().map(|f| f.id.to_ascii_uppercase()).collect();
+            let held = before.tabs.iter().chain(before.other_pins.iter().flatten());
+            let held: Vec<&str> = held.filter_map(|t| t.group.as_deref()).collect();
             loss.folders = was
                 .iter()
                 .filter(|f| {
                     !now.contains(&f.id.to_ascii_uppercase())
-                        && before.tabs.iter().any(|t| {
-                            t.group
-                                .as_deref()
-                                .is_some_and(|g| g.eq_ignore_ascii_case(&f.id))
-                        })
+                        && held.iter().any(|g| g.eq_ignore_ascii_case(&f.id))
                 })
                 .count();
         }
@@ -274,6 +333,7 @@ mod tests {
             }],
             tabs,
             groups: Some(folders),
+            other_pins: None,
             extra: Default::default(),
         }
     }
@@ -293,6 +353,7 @@ mod tests {
             url: t.url,
             title: t.title,
             pin: None,
+            home: None,
             group: t.group,
         }
     }
