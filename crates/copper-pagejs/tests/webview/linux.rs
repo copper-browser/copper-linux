@@ -1239,6 +1239,30 @@ async fn forms_login(h: &H) -> Res {
         })
     );
     ensure!(rect.is_some_and(|r| r.w > 0.0), "no rect");
+    // A prefix typed to narrow the list is replaced by the pick, and so is
+    // another account picked before; the name the account goes by is kept.
+    h.js("document.getElementById('username').value = 'bo'; true")
+        .await?;
+    ensure_eq!(
+        h.run(&forms::fill_login("bob@example.test", "pw2")).await?,
+        Some(true)
+    );
+    ensure_eq!(
+        h.js("document.getElementById('username').value").await?,
+        json!("bob@example.test")
+    );
+    h.js("document.getElementById('username').value = 'ada'; true")
+        .await?;
+    ensure_eq!(
+        h.run(&forms::fill_login("ada@example.test", "pw3")).await?,
+        Some(true)
+    );
+    ensure_eq!(
+        h.js("document.getElementById('username').value").await?,
+        json!("ada")
+    );
+    h.js("document.getElementById('username').value = 'bob@example.test'; true")
+        .await?;
     // Fill (never on its own: on request) and send.
     ensure_eq!(
         h.run(&forms::fill_login("ada@example.test", "hunter2"))

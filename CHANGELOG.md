@@ -13,6 +13,11 @@ release dates.
   but sent nothing. A reconnect now pulls, then sends what changed here
   (history only once its backoff allows, so a stream that keeps reconnecting
   doesn't hammer a cloud refusing it) (Mac #275).
+- **Picking a saved account replaces what the name box holds.** A few letters
+  typed to narrow the list, or another account picked a moment before, used
+  to stay in the box beside the picked account's password; now the picked
+  name goes in (the short name an account goes by, `ada` for
+  `ada@example.test`, is kept).
 
 ## 0.8.0 — 2026-12-02
 
