@@ -51,6 +51,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.1" date="2026-12-07">
+      <description>
+        <p>Sync fixes.</p>
+        <ul>
+          <li>Every pin syncs with Copper Cloud, two pins on one site too.</li>
+          <li>Bookmarks and settings changed while offline sync when Copper Cloud is back.</li>
+          <li>Picking a saved account replaces what the name box holds.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-12-02">
       <description>
         <p>Caught up with the Mac.</p>
