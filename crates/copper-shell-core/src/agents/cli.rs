@@ -51,6 +51,7 @@ pub const VERBS: &[&str] = &[
     "call",
     "cloud-history",
     "intelligence",
+    "telemetry",
     "help",
     "setup",
     "session",

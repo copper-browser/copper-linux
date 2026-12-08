@@ -109,6 +109,10 @@ pub struct Keys {
     pub text_model: String,
     /// Jev mode's Fast mode (`jevFast`): runs take the shipped strategy.
     pub jev_fast: bool,
+    /// Opt-in agent telemetry (direct vs Jev Turbo vs MX); off by default.
+    pub agent_telemetry_enabled: bool,
+    /// Optional collector URL; when None, derives `/v1/telemetry` from `jev_endpoint`.
+    pub telemetry_endpoint: Option<String>,
 }
 
 impl Default for Keys {
@@ -126,6 +130,8 @@ impl Default for Keys {
             router_models: default_router_models(),
             text_model: String::new(),
             jev_fast: true,
+            agent_telemetry_enabled: false,
+            telemetry_endpoint: None,
         }
     }
 }
@@ -155,6 +161,8 @@ impl Keys {
             router_models: fresh.router_models,
             text_model: file.text_model.clone().unwrap_or_default(),
             jev_fast: file.jev_fast(),
+            agent_telemetry_enabled: file.agent_telemetry_enabled(),
+            telemetry_endpoint: file.telemetry_endpoint().map(str::to_string),
         };
         if let Some(saved) = &file.claude_models {
             k.claude_models
@@ -516,6 +524,28 @@ impl Net {
         }
     }
 
+    /// Fire-and-forget JSON POST on the tokio runtime (never blocks caller,
+    /// swallows errors; used by opt-in Agent Telemetry).
+    pub(crate) fn post_detached(
+        &self,
+        url: String,
+        bearer: String,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) {
+        let request = self
+            .client
+            .post(url)
+            .timeout(timeout)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", self.user_agent.clone())
+            .body(body);
+        self.runtime.spawn(async move {
+            let _ = request.send().await;
+        });
+    }
+
     /// POST JSON and read the whole answer, on the runtime.
     async fn post(
         &self,
@@ -837,6 +867,8 @@ pub fn status(source: &IntelligenceSource, claude_ready: bool) -> Map<String, Va
         "jevReady": eff.jev_ready(), "routerReady": eff.router_ready(),
         "routerURL": eff.keys.router_url, "routerModel": local.router_model,
         "jevModel": eff.keys.jev_model,
+        "agentTelemetryEnabled": local.agent_telemetry_enabled,
+        "telemetryEndpoint": crate::telemetry::resolved_endpoint(&eff.keys).unwrap_or_default(),
         "lane": lane_name(eff.keys.lane),
         "laneSource": eff.sources.get("lane").map_or("local", String::as_str),
         "localLane": lane_name(local.lane), "tier": local.tier.name(),
@@ -950,6 +982,44 @@ fn set(
             value
         });
         applied.push("jevModel");
+    }
+    if let Some(raw) = p.get("jevEndpoint") {
+        let url = raw.as_str().ok_or("jevEndpoint must be a string")?.trim();
+        if url.is_empty() {
+            next.jev_endpoint = Some(DEFAULT_JEV_ENDPOINT.into());
+        } else if web(Some(url)).is_none() {
+            return Err("jevEndpoint must be an http(s) URL".into());
+        } else {
+            next.jev_endpoint = Some(url.to_string());
+        }
+        applied.push("jevEndpoint");
+    }
+    if let Some(raw) = p.get("agentTelemetryEnabled") {
+        let on = match raw {
+            Value::Bool(b) => *b,
+            Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "on" | "true" | "1" | "yes" => true,
+                "off" | "false" | "0" | "no" => false,
+                _ => return Err("agentTelemetryEnabled must be on or off".into()),
+            },
+            _ => return Err("agentTelemetryEnabled must be a boolean or on/off".into()),
+        };
+        next.agent_telemetry_enabled = Some(on);
+        applied.push("agentTelemetryEnabled");
+    }
+    if let Some(raw) = p.get("telemetryEndpoint") {
+        let url = raw
+            .as_str()
+            .ok_or("telemetryEndpoint must be a string")?
+            .trim();
+        if url.is_empty() {
+            next.telemetry_endpoint = None;
+        } else if web(Some(url)).is_none() {
+            return Err("telemetryEndpoint must be an http(s) URL".into());
+        } else {
+            next.telemetry_endpoint = Some(url.to_string());
+        }
+        applied.push("telemetryEndpoint");
     }
     let keys = Keys::from_file(&next);
     let (mut router_models, mut claude_models) = (keys.router_models, keys.claude_models);
