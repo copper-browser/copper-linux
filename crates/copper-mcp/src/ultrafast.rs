@@ -821,6 +821,54 @@ impl<H: Host> Mcp<H> {
         let status = status.map_or_else(|| session.status.clone(), str::to_string);
         let note = note.map_or_else(|| session.note.clone(), str::to_string);
         self.finish_run(&status, &note);
+        let url = self.url_of(&session.tab);
+        self.record_jev_telemetry(session, &status, &note, url.as_deref());
+    }
+
+    fn record_jev_telemetry(&self, s: &Session, status: &str, note: &str, url: Option<&str>) {
+        let eff = self.effective();
+        if !eff.keys.agent_telemetry_enabled {
+            self.state.borrow_mut().telemetry.drop_state();
+            return;
+        }
+        let step_durations: Vec<f64> = s
+            .history
+            .iter()
+            .map(|st| {
+                let total = st.observe_ms + st.decide_ms + st.act_ms + st.settle_ms;
+                if total > 0.0 { total } else { st.latency_ms }
+            })
+            .collect();
+        let last_op: String = match s.history.last() {
+            Some(st) if !st.operation.is_empty() => st.operation.clone(),
+            _ => match status.to_ascii_lowercase().as_str() {
+                "done" => "DONE".into(),
+                "blocked" | "unsure" => "BLOCKED".into(),
+                _ => String::new(),
+            },
+        };
+        let client_model = s.model.as_deref().unwrap_or(&eff.keys.jev_model);
+        let version = self.settings.borrow().version.clone();
+        let events = self.state.borrow_mut().telemetry.record_handoff(
+            true,
+            &s.tab,
+            url,
+            Some(&last_op),
+            &eff.keys.jev_endpoint,
+            client_model,
+            &s.answered_by,
+            &version,
+            s.elapsed_ms() as f64,
+            &step_durations,
+            s.history.len(),
+            status,
+            note,
+            Instant::now(),
+        );
+        let net = self.net.borrow();
+        for ev in events {
+            crate::telemetry::dispatch_event(&ev, &eff.keys, net.as_ref());
+        }
     }
 
     fn stop_requested(&self) -> bool {

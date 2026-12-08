@@ -107,6 +107,17 @@ impl<H: Host> Mcp<H> {
                 Either::Right((Either::Left(_), _)) => {}
                 Either::Right((Either::Right(_), _)) => {
                     self.sweep();
+                    let eff = crate::intelligence::Effective::new(&self.host.intelligence(), false);
+                    let version = self.settings.borrow().version.clone();
+                    let ev = self.state.borrow_mut().telemetry.flush_if_idle(
+                        eff.keys.agent_telemetry_enabled,
+                        &version,
+                        std::time::Instant::now(),
+                    );
+                    if let Some(ev) = ev {
+                        let net = self.net.borrow();
+                        crate::telemetry::dispatch_event(&ev, &eff.keys, net.as_ref());
+                    }
                     tick = Box::pin(self.host.sleep(Duration::from_secs(15)));
                 }
             }
@@ -324,7 +335,9 @@ impl<H: Host> Mcp<H> {
             self.move_on(around.as_ref());
         }
         self.began(around.as_ref());
+        let call_started = std::time::Instant::now();
         let outcome = self.call_tool(name, arguments, &mut ctx).await;
+        let call_elapsed_ms = call_started.elapsed().as_secs_f64() * 1000.0;
         self.ended(around.as_ref());
         let outcome = outcome.map(|mut content| {
             content.extend(self.chooser_note(around.as_ref(), name));
@@ -347,6 +360,27 @@ impl<H: Host> Mcp<H> {
             }
         };
         ctx.summary = ctx.summary.as_deref().map(crate::secrets::scrub);
+        if crate::telemetry::is_direct_tool(name) {
+            let eff = crate::intelligence::Effective::new(&self.host.intelligence(), false);
+            let tab = self.peek(arguments, &ctx);
+            let url = tab.as_ref().and_then(|t| t.url.as_deref());
+            let version = self.settings.borrow().version.clone();
+            let ev = self.state.borrow_mut().telemetry.record_direct_tool(
+                eff.keys.agent_telemetry_enabled,
+                name,
+                tab.as_ref().map(|t| &t.id),
+                url,
+                call_elapsed_ms,
+                error.is_none(),
+                error.as_deref().unwrap_or(""),
+                &version,
+                std::time::Instant::now(),
+            );
+            if let Some(ev) = ev {
+                let net = self.net.borrow();
+                crate::telemetry::dispatch_event(&ev, &eff.keys, net.as_ref());
+            }
+        }
         if let Some(ticket) = ticket {
             let tab = self.peek(arguments, &ctx).map(|t| t.id);
             let summary = ctx.summary.clone().filter(|s| !s.trim().is_empty());

@@ -42,6 +42,7 @@ pub mod secrets;
 pub mod server;
 pub mod shot;
 pub mod state_tools;
+pub mod telemetry;
 pub mod tools;
 pub mod transport;
 pub mod ultrafast;
@@ -172,6 +173,8 @@ pub(crate) struct State {
     pub dialogs: dialogs::Book,
     /// `browser_read`'s tabs, shared by parallel calls.
     pub read: read::Pool,
+    /// Opt-in agent telemetry tracker (no-op when disabled).
+    pub telemetry: telemetry::Tracker,
 }
 
 /// The MCP server and its tools, bound to one [`Host`]. Lives on the host's

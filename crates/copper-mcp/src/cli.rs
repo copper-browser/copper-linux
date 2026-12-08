@@ -99,6 +99,7 @@ pub const USAGE: &str = "Usage: copper [--json] [--launch] [--tab ID] <command> 
   health                                    check the agent server and Jev mode
   intelligence [status|sources|refresh|set|reload]  model access, keys, their source and readiness; never prints a key
                                             (copper intelligence --help)
+  telemetry [--json|--clear|--path]         summarize local opt-in Agent Telemetry (direct vs jev-turbo vs mx)
   bitwarden save -|note -                   keep a login or a secure note in the open Bitwarden vault;
                                             ONE JSON object on stdin, never a value back
                                             (copper bitwarden --help)
@@ -149,7 +150,8 @@ Output is JSON and never contains a key.
   refresh                    ask the linked Copper Cloud for its keys again now
   set [--lane key|claude] [--model haiku|sonnet|opus]
       [--haiku-model M] [--sonnet-model M] [--opus-model M]
-      [--jev KEY] [--jev-model M]
+      [--jev KEY] [--jev-model M] [--jev-endpoint URL]
+      [--agent-telemetry on|off] [--telemetry-endpoint URL]
       [--router-key KEY] [--router-url URL] [--router-model M] [--text-model M]
                              write into intelligence.json (0600) through the running app;
                              a value of - is read from stdin, keeping keys out of `ps`
@@ -348,6 +350,9 @@ fn intelligence(args: &[String]) -> Result<Spec, Early> {
                     "--router-model" => "routerModel",
                     "--text-model" => "textModel",
                     "--jev-model" => "jevModel",
+                    "--jev-endpoint" => "jevEndpoint",
+                    "--agent-telemetry" => "agentTelemetryEnabled",
+                    "--telemetry-endpoint" => "telemetryEndpoint",
                     "--lane" => "lane",
                     "--model" => "tier",
                     "--haiku-model" => "haikuModel",
@@ -371,7 +376,7 @@ fn intelligence(args: &[String]) -> Result<Spec, Early> {
             }
             if params.len() == 1 {
                 return bad(
-                    "intelligence set needs at least one of --lane, --model, --haiku-model, --sonnet-model, --opus-model, --jev, --jev-model, --router-key, --router-url, --router-model, --text-model",
+                    "intelligence set needs at least one of --lane, --model, --haiku-model, --sonnet-model, --opus-model, --jev, --jev-model, --jev-endpoint, --agent-telemetry, --telemetry-endpoint, --router-key, --router-url, --router-model, --text-model",
                 );
             }
         }
@@ -1331,6 +1336,9 @@ fn ensure_running(env: &mut Env<'_>, conf: &mut Endpoint, launch: bool) -> bool 
 
 /// `copper …` against any endpoint and streams.
 pub fn run_with(args: &[String], env: &mut Env<'_>) -> i32 {
+    if let Some(code) = maybe_telemetry_cli(args, env) {
+        return code;
+    }
     let parsed = match parse(args, env.launch_env) {
         Ok(p) => p,
         Err(Early::Help) => {
@@ -1396,6 +1404,70 @@ pub fn run_with(args: &[String], env: &mut Env<'_>) -> i32 {
         return render_control(env, &response);
     }
     render(env, response, &spec, parsed.json)
+}
+
+fn maybe_telemetry_cli(args: &[String], env: &mut Env<'_>) -> Option<i32> {
+    let mut json_out = false;
+    let mut rest: Vec<&str> = Vec::new();
+    for a in args {
+        if a == "--cli" {
+            continue;
+        }
+        if a == "--json" {
+            json_out = true;
+            continue;
+        }
+        rest.push(a.as_str());
+    }
+    let (&"telemetry", tail) = rest.split_first()? else {
+        return None;
+    };
+    let mut clear = false;
+    let mut show_path = false;
+    for arg in tail {
+        match *arg {
+            "--clear" => clear = true,
+            "--path" => show_path = true,
+            "-h" | "--help" | "help" => {
+                let _ = writeln!(
+                    env.out,
+                    "Usage: copper telemetry [--json] [--clear] [--path]\n\nSummarize local opt-in Agent Telemetry (direct vs jev-turbo vs mx).\nReads ~/.local/share/copper/agent-telemetry.jsonl without requiring Copper to be running."
+                );
+                return Some(0);
+            }
+            other => {
+                error(env, &format!("unknown telemetry option: {other}"));
+                return Some(2);
+            }
+        }
+    }
+    let path = crate::telemetry::default_file_path();
+    if show_path {
+        let _ = writeln!(env.out, "{}", path.display());
+        return Some(0);
+    }
+    if clear {
+        let _ = std::fs::remove_file(&path);
+        if json_out {
+            print_json(
+                env,
+                &json!({ "cleared": true, "path": path.display().to_string() }),
+            );
+        } else {
+            let _ = writeln!(env.out, "Cleared {}", path.display());
+        }
+        return Some(0);
+    }
+    let events = crate::telemetry::load_events(&path);
+    let summary = crate::telemetry::summarize(&events);
+    if json_out {
+        if let Ok(v) = serde_json::to_value(&summary) {
+            print_json(env, &v);
+        }
+    } else {
+        let _ = writeln!(env.out, "{}", crate::telemetry::format_table(&summary));
+    }
+    Some(0)
 }
 
 /// A control's answer (`copper intelligence …`): JSON always; its `error`

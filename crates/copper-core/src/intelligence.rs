@@ -44,6 +44,13 @@ pub struct IntelligenceKeys {
     /// classic loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jev_fast: Option<bool>,
+    /// Opt-in agent telemetry (direct vs Jev Turbo vs MX); off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_telemetry_enabled: Option<bool>,
+    /// Optional collector URL; empty/absent derives `/v1/telemetry` from
+    /// `jevEndpoint` when on `/v1/systemone`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry_endpoint: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -79,6 +86,17 @@ impl IntelligenceKeys {
     /// Fast mode (on by default, as the Mac).
     pub fn jev_fast(&self) -> bool {
         self.jev_fast.unwrap_or(true)
+    }
+    /// Opt-in agent telemetry (off by default, as the Mac).
+    pub fn agent_telemetry_enabled(&self) -> bool {
+        self.agent_telemetry_enabled.unwrap_or(false)
+    }
+    /// Optional explicit telemetry collector endpoint.
+    pub fn telemetry_endpoint(&self) -> Option<&str> {
+        self.telemetry_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 }
 
