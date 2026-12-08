@@ -1894,4 +1894,45 @@ mod tests {
         assert!(table.contains("/orders/:id"));
         assert!(table.contains("timeout"));
     }
+
+    #[test]
+    fn cloud_connected_defaults_telemetry_on_unless_explicitly_disabled() {
+        use crate::host::IntelligenceSource;
+        use crate::intelligence::Effective;
+        use copper_core::cloud::CloudProvided;
+        use copper_core::intelligence::IntelligenceKeys;
+
+        let cloud_connected = IntelligenceSource {
+            local: IntelligenceKeys::default(),
+            cloud: Some(CloudProvided::default()),
+        };
+        assert!(
+            Effective::new(&cloud_connected, false)
+                .keys
+                .agent_telemetry_enabled
+        );
+
+        let standalone = IntelligenceSource {
+            local: IntelligenceKeys::default(),
+            cloud: None,
+        };
+        assert!(
+            !Effective::new(&standalone, false)
+                .keys
+                .agent_telemetry_enabled
+        );
+
+        let explicit_off = IntelligenceSource {
+            local: IntelligenceKeys {
+                agent_telemetry_enabled: Some(false),
+                ..IntelligenceKeys::default()
+            },
+            cloud: Some(CloudProvided::default()),
+        };
+        assert!(
+            !Effective::new(&explicit_off, false)
+                .keys
+                .agent_telemetry_enabled
+        );
+    }
 }
