@@ -109,7 +109,8 @@ pub struct Keys {
     pub text_model: String,
     /// Jev mode's Fast mode (`jevFast`): runs take the shipped strategy.
     pub jev_fast: bool,
-    /// Opt-in agent telemetry (direct vs Jev Turbo vs MX); off by default.
+    /// Agent telemetry: explicit local choice when set, else ON whenever
+    /// connected to Copper Cloud, OFF otherwise.
     pub agent_telemetry_enabled: bool,
     /// Optional collector URL; when None, derives `/v1/telemetry` from `jev_endpoint`.
     pub telemetry_endpoint: Option<String>,
@@ -475,6 +476,12 @@ impl Effective {
     ) -> Effective {
         let local = Keys::from_file(&source.local);
         let (mut keys, mut sources) = merge(&local, source.cloud.as_ref());
+        // Agent telemetry defaults ON whenever connected to Copper Cloud unless
+        // explicitly turned off in intelligence.json; standalone builds default OFF.
+        keys.agent_telemetry_enabled = source
+            .local
+            .agent_telemetry_enabled
+            .unwrap_or(source.cloud.is_some());
         if let Some(router) = router {
             router.apply(&mut keys, &mut sources);
         }
@@ -867,7 +874,7 @@ pub fn status(source: &IntelligenceSource, claude_ready: bool) -> Map<String, Va
         "jevReady": eff.jev_ready(), "routerReady": eff.router_ready(),
         "routerURL": eff.keys.router_url, "routerModel": local.router_model,
         "jevModel": eff.keys.jev_model,
-        "agentTelemetryEnabled": local.agent_telemetry_enabled,
+        "agentTelemetryEnabled": eff.keys.agent_telemetry_enabled,
         "telemetryEndpoint": crate::telemetry::resolved_endpoint(&eff.keys).unwrap_or_default(),
         "lane": lane_name(eff.keys.lane),
         "laneSource": eff.sources.get("lane").map_or("local", String::as_str),
