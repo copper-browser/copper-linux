@@ -332,6 +332,8 @@ pub struct CloudProvided {
     pub router: Option<CloudRouter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<CloudAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<CloudTelemetry>,
     /// The server's own `updated_at` (RFC 3339), as sent.
     #[serde(
         default,
@@ -385,6 +387,17 @@ pub struct CloudAgent {
     /// 1…500; anything else means "not provided".
     #[serde(default, rename = "max_turns", skip_serializing_if = "Option::is_none")]
     pub max_turns: Option<i64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Optional explicit telemetry collector provided by Copper Cloud.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct CloudTelemetry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
