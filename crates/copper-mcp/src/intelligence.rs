@@ -112,8 +112,11 @@ pub struct Keys {
     /// Agent telemetry: explicit local choice when set, else ON whenever
     /// connected to Copper Cloud, OFF otherwise.
     pub agent_telemetry_enabled: bool,
-    /// Optional collector URL; when None, derives `/v1/telemetry` from `jev_endpoint`.
+    /// Explicit collector URL for remote Agent Telemetry POSTs; None = local-only
+    /// (never derived from `jev_endpoint`).
     pub telemetry_endpoint: Option<String>,
+    /// Optional bearer key for `telemetry_endpoint` (defaults to `jev_key` when None).
+    pub telemetry_key: Option<String>,
 }
 
 impl Default for Keys {
@@ -133,6 +136,7 @@ impl Default for Keys {
             jev_fast: true,
             agent_telemetry_enabled: false,
             telemetry_endpoint: None,
+            telemetry_key: None,
         }
     }
 }
@@ -164,6 +168,7 @@ impl Keys {
             jev_fast: file.jev_fast(),
             agent_telemetry_enabled: file.agent_telemetry_enabled(),
             telemetry_endpoint: file.telemetry_endpoint().map(str::to_string),
+            telemetry_key: None,
         };
         if let Some(saved) = &file.claude_models {
             k.claude_models
@@ -360,6 +365,26 @@ pub fn merge(local: &Keys, cloud: Option<&CloudProvided>) -> (Keys, BTreeMap<Str
     } else {
         out.router_url = fresh.router_url.clone();
         src("routerURL", "default");
+    }
+    let cloud_tel = cloud.and_then(|c| c.telemetry.as_ref());
+    if let Some(ep) = web(local.telemetry_endpoint.as_deref()) {
+        out.telemetry_endpoint = Some(ep);
+        out.telemetry_key = local
+            .telemetry_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    } else if let Some(ep) = web(cloud_tel.and_then(|t| t.endpoint.as_deref())) {
+        out.telemetry_endpoint = Some(ep);
+        out.telemetry_key = cloud_tel
+            .and_then(|t| t.key.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    } else {
+        out.telemetry_endpoint = None;
+        out.telemetry_key = None;
     }
     (out, sources)
 }

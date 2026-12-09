@@ -11,7 +11,7 @@
 
 use crate::client::CloudClient;
 use copper_core::DataFile;
-use copper_core::cloud::{CloudAgent, CloudJev, CloudProvided, CloudRouter};
+use copper_core::cloud::{CloudAgent, CloudJev, CloudProvided, CloudRouter, CloudTelemetry};
 use copper_core::date::IsoDate;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -69,6 +69,16 @@ pub fn parse(data: &[u8]) -> Option<CloudProvided> {
             max_turns: Some(n),
             extra: Default::default(),
         });
+    }
+    if let Some(tel) = object.get("telemetry").and_then(Value::as_object) {
+        let part = CloudTelemetry {
+            endpoint: text(tel.get("endpoint")),
+            key: text(tel.get("key")),
+            extra: Default::default(),
+        };
+        if part.endpoint.is_some() {
+            out.telemetry = Some(part);
+        }
     }
     out.updated_at = text(object.get("updated_at"));
     Some(out)

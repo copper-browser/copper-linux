@@ -290,25 +290,16 @@ fn valid_web_url(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+/// Returns the remote collector URL ONLY when explicitly configured (via
+/// local `telemetry_endpoint` or Copper Cloud `telemetry.endpoint`). Never
+/// derives a collector URL from `jev_endpoint`, so telemetry is never posted to
+/// a third-party System One vendor host.
 pub fn resolved_endpoint(keys: &Keys) -> Option<String> {
-    if let Some(explicit) = keys
-        .telemetry_endpoint
+    keys.telemetry_endpoint
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        && let Some(url) = valid_web_url(explicit)
-    {
-        return Some(url);
-    }
-    let trimmed = keys.jev_endpoint.trim().trim_end_matches('/');
-    let suffix = "/v1/systemone";
-    if trimmed.len() >= suffix.len()
-        && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-    {
-        let base = &trimmed[..trimmed.len() - suffix.len()];
-        return valid_web_url(&format!("{base}/v1/telemetry"));
-    }
-    None
+        .and_then(valid_web_url)
 }
 
 /// Bare lowercase ASCII hostname only — strips scheme, userinfo, port, path, query, fragment.
@@ -1596,7 +1587,12 @@ pub fn dispatch_event(event: &Event, keys: &Keys, net: Option<&Net>) {
     let Some(url) = resolved_endpoint(keys) else {
         return;
     };
-    let bearer = keys.jev_key.trim();
+    let bearer = keys
+        .telemetry_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| keys.jev_key.trim());
     if bearer.is_empty() {
         return;
     }
@@ -1638,13 +1634,14 @@ mod tests {
         );
 
         let mut keys = Keys {
-            jev_endpoint: "https://memex.dev.exowatt.com/v1/systemone".into(),
+            jev_endpoint: "https://api.typesafe.ai/v1/systemone".into(),
             ..Keys::default()
         };
-        assert_eq!(
-            resolved_endpoint(&keys).as_deref(),
-            Some("https://memex.dev.exowatt.com/v1/telemetry")
-        );
+        // Never derive a telemetry URL from jev_endpoint (prevents posting to
+        // unconfigured third-party System One vendor hosts).
+        assert_eq!(resolved_endpoint(&keys), None);
+        keys.jev_endpoint = "https://memex.example.com/v1/systemone".into();
+        assert_eq!(resolved_endpoint(&keys), None);
         keys.telemetry_endpoint = Some("https://collector.example.com/v1/telemetry".into());
         assert_eq!(
             resolved_endpoint(&keys).as_deref(),
