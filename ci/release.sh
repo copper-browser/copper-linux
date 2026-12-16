@@ -167,6 +167,21 @@ publish() {
 
 # ---------------------------------------------------------------- in the containers
 
+# apt_get <args…>: apt-get, tried up to 5 times. A host behind the round-robin
+# archive/security.ubuntu.com names can fall out of sync and 404 a package its own index lists
+# (Dec 2026: 91.189.91.82 and .83, apt exit 100, about one build in three); the next run resolves
+# the name again (TTL 15 s), usually to a good host, and keeps what it already downloaded.
+apt_get() {
+  local try
+  for try in 1 2 3 4 5; do
+    apt-get "$@" && return 0
+    [ "$try" = 5 ] && break
+    echo "release: apt-get $1 failed (try $try of 5); again in 20 s" >&2
+    sleep 20
+  done
+  die "apt-get $* failed 5 times"
+}
+
 install_rust() {
   local triple sum
   case "$(uname -m)" in
@@ -186,9 +201,9 @@ install_rust() {
 _deb() {
   local version=$1 arch=$2 deb name out versioned f
   export DEBIAN_FRONTEND=noninteractive CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
-  apt-get update -q
+  apt_get update -q
   # shellcheck disable=SC2086 # the package list splits on purpose
-  apt-get install -y -q --no-install-recommends ca-certificates curl git $APT_BUILD_DEPS dpkg-dev lintian
+  apt_get install -y -q --no-install-recommends ca-certificates curl git $APT_BUILD_DEPS dpkg-dev lintian
   # build-deb.sh dates the Debian changelog by the last commit.
   git config --global --add safe.directory /src
   install_rust
@@ -202,7 +217,7 @@ _deb() {
 
   # Install, start, remove. (No AppArmor in a container: the profile must be installed; that the
   # kernel loaded it is only checked on a real Ubuntu host.)
-  apt-get install -y "./dist/$name"
+  apt_get install -y "./dist/$name"
   dpkg -L copper
   out=$(timeout 30 copper --version)
   echo "$out"
@@ -226,10 +241,10 @@ _deb() {
 _flatpak() {
   local version=$1 arch=$2 out f
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -q
+  apt_get update -q
   # elfutils (eu-strip) and librsvg2-common (the SVG loader appstreamcli compose reads the app
   # icon with) are only recommended by flatpak-builder; without them the build stops.
-  apt-get install -y -q --no-install-recommends ca-certificates curl \
+  apt_get install -y -q --no-install-recommends ca-certificates curl \
     flatpak flatpak-builder elfutils librsvg2-common python3-aiohttp python3-tomlkit dbus-daemon
   # aarch64 is cross-built on the x86_64 engine (FLATPAK_ARCH; bwrap cannot run under qemu-user).
   FLATPAK_ARCH=$arch packaging/flatpak/build.sh --out dist --name "copper-$version-$arch.flatpak"
