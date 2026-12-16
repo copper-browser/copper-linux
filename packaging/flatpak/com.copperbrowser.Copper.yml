@@ -48,6 +48,9 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --locked -p copper-app --bin copper
       - install -Dm755 target/release/copper ${FLATPAK_DEST}/bin/copper
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE
+      - install -Dm644 LICENSE-MIT ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE-MIT
+      - install -Dm644 NOTICE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/NOTICE
       - install -Dm644 packaging/share/${FLATPAK_ID}.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
       - install -Dm644 packaging/share/${FLATPAK_ID}.metainfo.xml ${FLATPAK_DEST}/share/metainfo/${FLATPAK_ID}.metainfo.xml
       - install -Dm644 packaging/icons/${FLATPAK_ID}.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg

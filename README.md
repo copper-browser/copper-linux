@@ -258,4 +258,4 @@ Packaging, releases and CI are described in
 
 ## License
 
-MIT; see [LICENSE](LICENSE). Copper and its icon are Collin and Felipe's.
+Apache-2.0; see [LICENSE](LICENSE). Copper and its icon are Collin and Felipe's.

@@ -4,7 +4,7 @@
 <component type="desktop-application">
   <id>com.copperbrowser.Copper</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>Apache-2.0</project_license>
   <name>Copper</name>
   <summary>A quiet WebKit browser with an agent built in</summary>
   <developer id="com.copperbrowser">

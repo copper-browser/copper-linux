@@ -17,7 +17,7 @@
 name = "copper"
 version = "@VERSION@"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 description = "quiet WebKit browser with an agent built in"
 homepage = "https://github.com/copper-browser/copper-linux"
 repository = "https://github.com/copper-browser/copper-linux"
@@ -32,7 +32,7 @@ path = "lib.rs"
 [package.metadata.deb]
 name = "copper"
 maintainer = "Copper <copper-browser@users.noreply.github.com>"
-copyright = "2026, Copper contributors"
+copyright = "2026, Collin Rijock and Felipe Arce"
 license-file = ["@ROOT@/LICENSE", "0"]
 section = "web"
 priority = "optional"
@@ -75,6 +75,8 @@ changelog = "changelog"
 conf-files = ["/etc/apparmor.d/copper"]
 assets = [
   ["target/release/copper", "usr/bin/", "755"],
+  ["@ROOT@/LICENSE-MIT", "usr/share/doc/copper/", "644"],
+  ["@ROOT@/NOTICE", "usr/share/doc/copper/", "644"],
   ["@ROOT@/packaging/share/com.copperbrowser.Copper.desktop", "usr/share/applications/", "644"],
   ["@ROOT@/packaging/share/com.copperbrowser.Copper.metainfo.xml", "usr/share/metainfo/", "644"],
   ["@ROOT@/packaging/icons/com.copperbrowser.Copper.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],

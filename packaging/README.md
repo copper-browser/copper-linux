@@ -75,6 +75,8 @@ What it installs:
   and `/usr/share/icons/hicolor/scalable/apps/com.copperbrowser.Copper.svg`
 - `/usr/share/metainfo/com.copperbrowser.Copper.metainfo.xml`
 - `/etc/apparmor.d/copper` (a conffile)
+- `LICENSE-MIT` and `NOTICE` under `/usr/share/doc/copper/`;
+  cargo-deb's `license-file` field installs the Apache license text there too.
 
 Control fields:
 
@@ -179,6 +181,8 @@ for the user from Flathub (~3 GB on disk). Everything else lives in
 - **Bundle:** `flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo`.
   A bundle cannot be installed over an installed copy, so `install.sh`
   uninstalls first (user data in `~/.var/app/com.copperbrowser.Copper` stays).
+  The bundle installs `LICENSE`, `LICENSE-MIT` and `NOTICE` under
+  `/app/share/licenses/com.copperbrowser.Copper/`.
 
 `flatpak-builder-lint` (org.flatpak.Builder) passes except for checks that only
 matter for Flathub: `appid-url-not-reachable` (copperbrowser.com must serve
