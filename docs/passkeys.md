@@ -91,6 +91,22 @@ answer.
 - `copper-app`: `forms::passkey`, the GTK sheet, and the switch in the
   Bitwarden card.
 
+## Testing
+
+- `cargo test -p copper-creds`: the signer (an assertion verifies against
+  the public key; authenticator data, attestation and client data shapes;
+  relying-party rules), matching (exact relying party, the site's list or
+  discoverable ones), and `tests/bw_passkeys.rs` against the `bw` mock
+  (counter 0 left alone, a non-zero counter advanced and written back on
+  stdin, new passkeys saved in Bitwarden's shape and signing).
+- `crates/copper-app/src/forms/e2e/passkeys.sh` (on the devbox, through
+  `bin/dbx`): Copper with the switch off (nothing injected), then on, against
+  a localhost relying party that checks every answer with WebCrypto — the
+  vault passkey after the sheet, Cancel, a new passkey saved and then picked
+  from the chooser, a tab behind refused, the Settings row and its search
+  words — with a synthetic key in the `bw` mock, and no key in `bw`'s
+  argv or Copper's log.
+
 ## Windows
 
 Copper for Windows uses the same lane with

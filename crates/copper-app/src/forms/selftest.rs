@@ -1119,6 +1119,90 @@ async fn passkeys(run: &Rc<Run>) {
         format!("{r:?}"),
     );
 
+    // Settings › Passwords › Bitwarden: the switch, off; search finds it.
+    let dialog = crate::window::settings::dialog(&run.shell);
+    dialog.set_visible_page_name("passwords");
+    Run::sleep(1500).await;
+    let root: gtk::Widget = dialog.clone().upcast();
+    // Shown rows titled so: the page's own while it is up, the search's
+    // results while searching (the page is hidden then).
+    let named = |root: &gtk::Widget| {
+        let mut n = 0;
+        walk(root, &mut |w| {
+            if let Some(l) = w.downcast_ref::<gtk::Label>()
+                && l.text() == "Bitwarden passkeys"
+                && l.is_mapped()
+            {
+                n += 1;
+            }
+        });
+        n
+    };
+    let row = find_row(&root, "Bitwarden passkeys");
+    let off = row
+        .as_ref()
+        .and_then(|r| r.downcast_ref::<adw::SwitchRow>().map(|s| !s.is_active()))
+        .unwrap_or(false);
+    run.check(
+        "passkeys: Settings › Passwords › Bitwarden has the switch, off",
+        row.is_some() && off,
+        "",
+    );
+    if let Some(r) = &row {
+        scroll_to(r.upcast_ref());
+    }
+    Run::sleep(300).await;
+    run.shot("passkeys-00-settings");
+    // The dialog's own search: its header's search button (the toggle on
+    // show), then the entry it shows.
+    let mut toggle = None;
+    walk(&root, &mut |w| {
+        if let Some(t) = w.downcast_ref::<gtk::ToggleButton>()
+            && t.is_mapped()
+        {
+            toggle = Some(t.clone());
+        }
+    });
+    if let Some(t) = &toggle {
+        t.set_active(true);
+        Run::sleep(500).await;
+    }
+    let mut entry = None;
+    walk(&root, &mut |w| {
+        if let Some(e) = w.downcast_ref::<gtk::SearchEntry>()
+            && e.is_mapped()
+            && e.widget_name() != "copper-passwords-search"
+        {
+            entry = Some(e.clone());
+        }
+    });
+    let mut found = Vec::new();
+    let mut control = None;
+    if let Some(e) = entry {
+        e.set_text("zzqxnothing");
+        Run::sleep(900).await;
+        control = Some(named(&root));
+        for word in ["passkeys", "bitwarden passkeys", "webauthn", "fido2"] {
+            e.set_text(word);
+            Run::sleep(900).await;
+            if named(&root) > 0 {
+                found.push(word);
+            }
+        }
+        run.shot("passkeys-00-settings-search");
+        e.set_text("");
+    }
+    if let Some(t) = &toggle {
+        t.set_active(false);
+    }
+    run.check(
+        "passkeys: settings search finds it (passkeys, bitwarden passkeys, webauthn, fido2)",
+        control == Some(0) && found.len() == 4,
+        format!("found {found:?}; a word that matches nothing shows {control:?}"),
+    );
+    dialog.close();
+    Run::sleep(300).await;
+
     // On: the next load has Copper's authenticator.
     run.shell.update_settings(|s| s.set(BW_PASSKEYS, true));
     Run::sleep(1200).await;
