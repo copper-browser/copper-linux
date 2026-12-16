@@ -11,7 +11,7 @@
 //! `~/.local/bin/bw` and `$PATH`, on Windows `%PATH%` (`bw.exe`, or npm's
 //! `bw.cmd`) and the usual install folders (see `process::find_tool`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,10 @@ use crate::process::{self, RunError};
 use crate::site::{Uri, matches, uri_host};
 use crate::totp;
 
+pub mod passkeys;
 pub mod save;
+
+pub use passkeys::{Assertion, BwPasskey, NewPasskey};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -142,6 +145,11 @@ pub struct Bitwarden {
     identities: Vec<AutofillIdentity>,
     cards: Vec<AutofillCard>,
     secrets: HashMap<String, Secret>,
+    /// The vault's passkeys, metadata only ([`passkeys`]).
+    passkeys: Vec<BwPasskey>,
+    /// Items whose passkey counter write-back lost the passkey: no more
+    /// counter writes there this run.
+    counterless: HashSet<String>,
     cli_server: Option<String>,
     cli_version: Option<String>,
     last_activity: Instant,
@@ -181,6 +189,8 @@ impl Bitwarden {
             identities: Vec::new(),
             cards: Vec::new(),
             secrets: HashMap::new(),
+            passkeys: Vec::new(),
+            counterless: HashSet::new(),
             cli_server: None,
             cli_version: None,
             last_activity: Instant::now(),
@@ -583,6 +593,7 @@ impl Bitwarden {
         self.identities.clear();
         self.cards.clear();
         self.secrets.clear();
+        self.passkeys.clear();
         self.cache_version += 1;
     }
 
@@ -603,20 +614,27 @@ impl Bitwarden {
     /// `bw list items`, stripped into the cache.
     pub async fn items(&mut self) -> Result<Vec<BwItem>> {
         self.require_unlocked()?;
-        let data = self
+        let mut data = self
             .run(&["list", "items"], &[], None, Duration::from_secs(30))
             .await?;
-        let rows: Vec<Value> = serde_json::from_slice(&data)
-            .map_err(|_| fail("Bitwarden returned an unreadable list"))?;
+        // The list carries every passkey's private key: the raw answer and
+        // the parsed key strings are overwritten once read.
+        let parsed = serde_json::from_slice::<Vec<Value>>(&data);
+        zeroize::Zeroize::zeroize(&mut data);
+        let mut rows = parsed.map_err(|_| fail("Bitwarden returned an unreadable list"))?;
         let mut fresh = HashMap::new();
         let mut identities = Vec::new();
         let mut cards = Vec::new();
         let mut items = Vec::new();
-        for row in &rows {
+        let mut keys = Vec::new();
+        for row in &mut rows {
             if let Some(item) = parse_item(row, &mut fresh, &mut identities, &mut cards) {
                 items.push(item);
             }
+            keys.extend(passkeys::parse_row(row));
+            passkeys::scrub(row);
         }
+        self.passkeys = keys;
         self.items = items.clone();
         self.identities = identities;
         self.cards = cards;

@@ -20,6 +20,10 @@ pub const FORMS: &str = "officeForms";
 pub const CANVAS: &str = "canvas";
 /// Canvas live-frame reports (`CanvasHost.frameHandler`), in [`FRAME_WORLD`].
 pub const FRAME: &str = "copperFrame";
+/// Passkey requests from `forms/passkeys.js` (`Passkeys.name`), page world;
+/// registered only while Bitwarden passkeys are on. The answer goes back
+/// through `forms/passkeys_answer.js`.
+pub const PASSKEYS: &str = "copperPasskeys";
 
 /// Every handler Linux v1 registers, with its world (`None` = page world).
 pub const HANDLERS: [(&str, Option<&str>); 6] = [

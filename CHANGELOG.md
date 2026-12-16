@@ -5,6 +5,36 @@ release dates.
 
 ## Unreleased
 
+## 0.8.2 — 2026-12-16
+
+Bitwarden passkeys.
+
+### Added
+
+- **Bitwarden passkeys** (Settings › Passwords › Bitwarden, off by default;
+  `bitwarden.passkeys`). WebKitGTK has no WebAuthn, so sites that offer a
+  passkey fell back to a password. With the switch on, Copper is the page's
+  authenticator for the passkeys in the unlocked Bitwarden vault: a sign-in
+  uses the vault's passkeys for exactly that site (the site's own list, or
+  the discoverable ones), after a sheet naming the site and the account
+  (several passkeys: a chooser), and signs in Rust (ES256) with the key read
+  from `bw` at that moment and overwritten right after. A non-zero counter is
+  advanced and written back to the vault; 0 stays 0. A passkey a site
+  creates is saved to Bitwarden in Bitwarden's own shape, after the same kind
+  of sheet; with Bitwarden locked, creating is refused (there is no other
+  passkey store here). A refused request is a bare `NotAllowedError` to the
+  site. Agents don't use passkeys yet: a request from a tab that isn't in
+  front is refused. Settings search finds it under passkeys, WebAuthn and
+  FIDO2. [docs/passkeys.md](docs/passkeys.md). Copper for Windows shares it.
+
+### Changed
+
+- **Agent Telemetry** (copper-mcp, #67–#70): agent runs can report their
+  kind, site area (allow-listed path segments only), last operation and
+  failure kind; on by default when connected to Copper Cloud unless turned
+  off in `intelligence.json`, and sent only to an explicitly configured
+  collector URL.
+
 ## 0.8.1 — 2026-12-07
 
 Sync fixes: every pin syncs, offline edits sync on reconnect, and a saved-account pick replaces the name box.

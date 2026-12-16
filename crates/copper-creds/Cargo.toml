@@ -17,6 +17,12 @@ tokio = { workspace = true, features = ["process", "fs"] }
 hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
+# Bitwarden passkeys (`passkey`, `bitwarden::passkeys`): ES256 / P-256
+# PKCS#8 keys, base64url, fresh keys and ids, key bytes overwritten.
+p256 = "0.13"
+base64 = "0.22"
+getrandom = "0.3"
+zeroize = "1"
 
 # The Secret Service (GNOME Keyring, KWallet, KeePassXC…) over D-Bus.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -34,7 +40,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_UI_Shell",
 ] }
-zeroize = "1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process", "fs", "rt-multi-thread", "macros"] }

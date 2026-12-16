@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- A relying party for the passkeys run (COPPER_FORMS_PHASE=passkeys): asks for
+     and makes passkeys, and checks every answer the way a server would — the
+     client data's type, challenge and origin, the relying party's hash, the
+     flags and counter, and the ES256 signature, verified with WebCrypto against
+     the public key it keeps (pk.json for the vault's passkey, getPublicKey() for
+     one it made). window.__start(kind) begins; window.__results[kind] is the end. -->
+<meta charset="utf-8">
+<title>Passkeys E2E</title>
+<h1>Passkeys E2E</h1>
+<p id="state">ready</p>
+<script>
+window.__results = {};
+const b64u = buf => {
+  let s = '';
+  for (const x of new Uint8Array(buf)) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64u = text => {
+  let s = text.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  const raw = atob(s), out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+};
+const sha256 = async data => new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+// ECDSA-Sig-Value (DER) to WebCrypto's r || s.
+function raw(der) {
+  let i = 2;
+  if (der[1] & 0x80) i = 2 + (der[1] & 0x7f);
+  const int = () => {
+    if (der[i++] !== 0x02) throw new Error('not DER');
+    const len = der[i++];
+    let v = der.slice(i, i + len);
+    i += len;
+    while (v.length > 32 && v[0] === 0) v = v.slice(1);
+    const out = new Uint8Array(32);
+    out.set(v, 32 - v.length);
+    return out;
+  };
+  const out = new Uint8Array(64);
+  out.set(int(), 0);
+  out.set(int(), 32);
+  return out;
+}
+async function check(spki, authData, clientDataJSON, signature) {
+  const key = await crypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  const auth = new Uint8Array(authData);
+  const message = new Uint8Array(auth.length + 32);
+  message.set(auth, 0);
+  message.set(await sha256(clientDataJSON), auth.length);
+  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw(new Uint8Array(signature)), message);
+}
+function client(json, type, challenge) {
+  const c = JSON.parse(new TextDecoder().decode(json));
+  return c.type === type && c.challenge === b64u(challenge) && c.origin === location.origin;
+}
+async function signIn(discoverable) {
+  const pk = await (await fetch('pk.json')).json();
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const publicKey = { challenge, rpId: 'localhost', userVerification: 'preferred', timeout: 60000 };
+  if (!discoverable) publicKey.allowCredentials = [{ type: 'public-key', id: unb64u(pk.credentialId) }];
+  const cred = await navigator.credentials.get({ publicKey });
+  const r = cred.response;
+  const auth = new Uint8Array(r.authenticatorData);
+  const made = window.__created;
+  const spki = made && cred.id === made.id ? unb64u(made.publicKey) : unb64u(pk.publicKey);
+  return {
+    ok: true,
+    id: cred.id,
+    vault: cred.id === pk.credentialId,
+    isPublicKeyCredential: cred instanceof PublicKeyCredential,
+    type: cred.type,
+    clientData: client(r.clientDataJSON, 'webauthn.get', challenge),
+    rpIdHash: same(auth.slice(0, 32), await sha256(new TextEncoder().encode('localhost'))),
+    flags: auth[32],
+    counter: new DataView(auth.buffer).getUint32(33),
+    userHandle: r.userHandle ? b64u(r.userHandle) : null,
+    verified: await check(spki, r.authenticatorData, r.clientDataJSON, r.signature),
+  };
+}
+async function create() {
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge,
+    rp: { id: 'localhost', name: 'Passkeys E2E' },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'newbie', displayName: 'New Bie' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+    timeout: 60000,
+  } });
+  const r = cred.response;
+  const auth = new Uint8Array(r.getAuthenticatorData());
+  window.__created = { id: cred.id, publicKey: b64u(r.getPublicKey()) };
+  return {
+    ok: true,
+    id: cred.id,
+    clientData: client(r.clientDataJSON, 'webauthn.create', challenge),
+    rpIdHash: same(auth.slice(0, 32), await sha256(new TextEncoder().encode('localhost'))),
+    flags: auth[32],
+    algorithm: r.getPublicKeyAlgorithm(),
+    attestation: r.attestationObject.byteLength > auth.length,
+    idLength: unb64u(cred.id).length,
+  };
+}
+window.__start = kind => {
+  delete window.__results[kind];
+  const run = kind === 'create' ? create() : signIn(kind === 'discoverable');
+  run.then(
+    r => { window.__results[kind] = r; },
+    e => { window.__results[kind] = { ok: false, name: e && e.name, message: String(e && e.message) }; },
+  );
+  return true;
+};
+document.getElementById('state').textContent =
+  'PublicKeyCredential: ' + typeof window.PublicKeyCredential + (window.__copperPasskeys ? ' (Copper)' : '');
+</script>

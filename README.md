@@ -63,6 +63,10 @@ drive it through the same MCP tools.
   [BotPass](https://github.com/pprasha/botpass) server, whose grants decide
   which accounts Copper and its agents may use on which sites
   (`bp connect copper`; [docs/agents.md](docs/agents.md#botpass)).
+- **Bitwarden passkeys, if you turn them on.** Settings › Passwords ›
+  Bitwarden › Bitwarden passkeys lets Copper sign you in with the passkeys
+  in your Bitwarden vault, asking before each one, and saves new ones
+  there ([docs/passkeys.md](docs/passkeys.md)). It is off by default.
 - **Move in from Chrome, Chromium or Brave.** One sheet brings over
   bookmarks, history, open tabs and passwords. Nothing leaves the computer.
 - **Copper Cloud, if you want it.** See below.
@@ -146,8 +150,10 @@ These work on the Mac but not here:
 - **Calls.** Neither Ubuntu's WebKitGTK nor the Flatpak's GNOME runtime is
   built with WebRTC, so Meet, Teams, Slack huddles and Discord voice can't
   connect. [docs/engine.md](docs/engine.md) has the measurements.
-- **Passkeys and security keys.** WebKitGTK has no WebAuthn, so sites fall
-  back to passwords.
+- **Passkeys and security keys,** apart from Bitwarden's. WebKitGTK has no
+  WebAuthn, so sites fall back to passwords unless Bitwarden passkeys is on
+  and the vault has a passkey for the site
+  ([docs/passkeys.md](docs/passkeys.md)). Security keys don't work.
 - **Voice** and the Listen transcript.
 - **Picture-in-picture above other apps.** Wayland doesn't let an app keep
   a window on top.

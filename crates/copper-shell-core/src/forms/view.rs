@@ -4,6 +4,7 @@
 //! `copper-app`'s `forms::{offer, picker}`).
 
 use super::Forms;
+use super::passkeys::{PasskeyAnswer, PasskeyAsk};
 use crate::Platform;
 use crate::shell::Shell;
 use crate::shell::pages::PageSlot;
@@ -159,6 +160,23 @@ pub trait FormsUi: Sized + 'static {
         rect: FieldRect,
         rows: Vec<Row>,
     ) -> Self::Picker;
+
+    /// Bitwarden passkeys: what Copper doesn't answer goes to the engine's
+    /// own WebAuthn (Windows: WebView2 and Windows Hello). `false` where
+    /// Copper is the only authenticator (Linux: WebKitGTK has none).
+    const PASSKEY_FALLBACK: bool = false;
+
+    /// Ask the person in front of `tab` before a vault passkey is used or a
+    /// new one saved ([`PasskeyAsk`]): pick a row (a chooser when there are
+    /// several) and confirm it — a sheet naming site and account
+    /// ([`PasskeyAsk::sentence`]), or the system's own check (Windows
+    /// Hello). `answer` is called once.
+    fn ask_passkey(
+        shell: &Shell<Self::Platform>,
+        tab: &TabId,
+        ask: PasskeyAsk,
+        answer: Box<dyn FnOnce(PasskeyAnswer)>,
+    );
 }
 
 #[cfg(test)]

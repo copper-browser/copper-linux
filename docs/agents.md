@@ -297,8 +297,9 @@ offers that bot's accounts on the sites BotPass allows:
   unlock*; a removed device *Copper isn't paired with BotPass (or BotPass
   removed this device) — run bp connect copper*; a refused grant says which
   host BotPass refused.
-- **Passkeys are out of scope** (WebKitGTK has no WebAuthn), and Copper never
-  saves new passwords into BotPass.
+- **No passkeys through BotPass**, and Copper never saves new passwords into
+  BotPass. (Bitwarden passkeys are the person's only, for now:
+  [passkeys.md](passkeys.md#agents).)
 
 Pairing is one command on a machine with `bp` signed in:
 

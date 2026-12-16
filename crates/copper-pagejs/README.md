@@ -122,7 +122,6 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 | Mac script | Why not on Linux v1 |
 |---|---|
 | `Page.swift:38` probe `typeof window.__copper`, `Ultrafast.swift:320`, `Trail.swift:126` install probes | replaced by idempotent installers run with each call |
-| `Passkeys.swift:22` passkey shim | passkeys are out of scope (PLAN §1) |
 | `StoreRelay.swift:40`, `Tab.swift:901` extension store button | no web extensions on WebKitGTK |
 | `ExtensionPopup.swift`, `ExtensionShims.swift` | no web extensions on WebKitGTK |
 | `Float.swift` picture-in-picture isolate | no always-on-top PiP on Wayland |
@@ -197,6 +196,8 @@ Two deliberate Linux changes to the helper, both marked `// Linux:` in
 | `probe/perf.js` | `PerfProbe` | `Fork/MCP/Probe.swift:22` `Probe.script` | async call | page |  |
 | `forms/relay.js` | `FormsRelay` | `Forms.swift:102` `FormRelay.script` | user script: end, main frame | page |  |
 | `forms/without_passkeys.js` | `WithoutPasskeys` | `Forms.swift:90` `FormRelay.withoutPasskeys` | user script: start, all frames | page |  |
+| `forms/passkeys.js` | `Passkeys` | `Fork/Passkeys/Passkeys.swift:38` `Passkeys.script` | user script: start, main frame | page |  |
+| `forms/passkeys_answer.js` | `PasskeysAnswer` | `Fork/Passkeys/Passkeys.swift:842` `PasskeyRelay.userContentController` | call | page |  |
 | `forms/fill_login.js` | `FormsFillLogin` | `Tab.swift:566` `Tab.fill` | call | page |  |
 | `forms/sign_in.js` | `FormsSignIn` | `Tab.swift:847` `Tab.signIn` | call | page |  |
 | `forms/fill_name.js` | `FormsFillName` | `Tab.swift:698` `Tab.fill` (its name step; Copper-linux only) | call | page |  |

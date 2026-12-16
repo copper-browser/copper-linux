@@ -84,7 +84,9 @@ pub mod keys {
     pub const PING: &str = "ping";
     /// `yyyy-MM-dd` (UTC) of the last ping the server took.
     pub const PING_LAST: &str = "ping.last";
-    /// Passkeys (not on Linux v1).
+    /// The Mac's own keychain passkeys (not on Linux or Windows; never
+    /// synced). Bitwarden passkeys are `bitwarden.passkeys`
+    /// (copper-shell-core `forms::keys::BW_PASSKEYS`).
     pub const PASSKEYS: &str = "passkeys";
     /// Download folder path.
     pub const DOWNLOADS: &str = "downloads";

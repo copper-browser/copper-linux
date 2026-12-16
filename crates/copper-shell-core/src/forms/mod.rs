@@ -12,6 +12,8 @@
 //!   ([`copper_botpass`]), on the lane's own Tokio runtime ([`rt`]).
 //! * [`mcp`] — `browser_sign_in` / `browser_autofill` for the agents lane.
 //! * [`csv`] — passwords in and out as CSV, the dialogs left to the app.
+//! * [`passkeys`] — Bitwarden passkeys: Copper's page authenticator,
+//!   answered with the vault's passkeys while the switch is on.
 //! * [`autolock`] — Bitwarden locked after the minutes chosen in Settings.
 //!
 //! The app adds Settings › Passwords, the "Bring in from Chrome" sheet and
@@ -30,11 +32,13 @@ use std::sync::Arc;
 
 pub mod csv;
 pub mod mcp;
+pub mod passkeys;
 pub mod rt;
 pub mod vault;
 pub mod view;
 pub mod watch;
 
+pub use passkeys::{PasskeyAnswer, PasskeyAsk};
 use vault::Vault;
 pub use view::{FormsUi, OfferData, OfferView, PickerView, Row, RowKind};
 
@@ -48,6 +52,10 @@ pub mod keys {
     /// Minutes without use before Copper locks Bitwarden: 0 (never, the
     /// default), 5, 15 or 60 (`Bitwarden.autolockMinutes`).
     pub const BW_AUTOLOCK: &str = "bitwarden.autolockMinutes";
+    /// Bitwarden passkeys: Copper answers sites' passkey requests with the
+    /// vault's passkeys and saves new ones there ([`super::passkeys`]).
+    /// Default false.
+    pub const BW_PASSKEYS: &str = "bitwarden.passkeys";
     pub const OP_STAY: &str = "onepassword.stayUnlocked";
     pub const OP_MODE: &str = "onepassword.mode";
     pub const OP_ACCOUNT: &str = "onepassword.account";
