@@ -23,7 +23,7 @@ use copper_creds::credential::{self, Credential, Source};
 use copper_creds::offer::{self as judge, Context, Decision, Outcome, Sent, Settle, SignInWatch};
 use copper_engine::{JsonMap, LoadState, PageEvent, PageId, PageView, UserScript, World};
 use copper_pagejs::Call;
-use copper_pagejs::messages::{FORMS, FieldInfo, FieldRect, FormsMessage};
+use copper_pagejs::messages::{FORMS, FieldInfo, FieldRect, FormsMessage, PASSKEYS};
 use serde::de::DeserializeOwned;
 use std::rc::Rc;
 use std::time::Duration;
@@ -37,7 +37,7 @@ type Slot<U> = Rc<PageSlot<<U as FormsUi>::Platform>>;
 pub(crate) struct TabForms<U: FormsUi> {
     /// The page this state is for: a tab's new page (after a crash or a
     /// sleep) gets new state.
-    page: PageId,
+    pub(crate) page: PageId,
     pump: Option<Task>,
     pub watch: SignInWatch,
     pub offer: Option<U::Offer>,
@@ -60,6 +60,9 @@ pub(crate) struct TabForms<U: FormsUi> {
     focus_gen: u64,
     /// The list's lowering a beat after the caret left ([`Forms::lower_soon`]).
     lowering: Option<Task>,
+    /// Copper's page authenticator, while Bitwarden passkeys are on
+    /// ([`super::passkeys`]).
+    pub(crate) passkeys: Option<super::passkeys::PageKeys>,
 }
 
 impl<U: FormsUi> Drop for TabForms<U> {
@@ -170,6 +173,20 @@ impl<U: FormsUi> Forms<U> {
             let state = self.attach(&id, &slot);
             self.tabs.borrow_mut().insert(id, state);
         }
+        // Bitwarden passkeys: the page authenticator follows the switch.
+        let on = Self::passkeys_on(&shell);
+        let live: Vec<(TabId, Slot<U>)> = shell
+            .pages_map()
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut tabs = self.tabs.borrow_mut();
+        for (id, slot) in live {
+            if let Some(t) = tabs.get_mut(&id).filter(|t| t.page == slot.page.page_id()) {
+                Self::sync_passkeys(&slot.page, &mut t.passkeys, on);
+            }
+        }
     }
 
     fn attach(self: &Rc<Self>, id: &TabId, slot: &Slot<U>) -> TabForms<U> {
@@ -205,10 +222,15 @@ impl<U: FormsUi> Forms<U> {
             list_origin: None,
             focus_gen: 0,
             lowering: None,
+            passkeys: None,
         }
     }
 
-    fn with_tab<R>(&self, id: &TabId, f: impl FnOnce(&mut TabForms<U>) -> R) -> Option<R> {
+    pub(crate) fn with_tab<R>(
+        &self,
+        id: &TabId,
+        f: impl FnOnce(&mut TabForms<U>) -> R,
+    ) -> Option<R> {
         self.tabs.borrow_mut().get_mut(id).map(f)
     }
 
@@ -240,6 +262,9 @@ impl<U: FormsUi> Forms<U> {
                     Ok(_) => {}
                     Err(e) => tracing::debug!(error = %e, "officeForms message"),
                 }
+            }
+            PageEvent::ScriptMessage { name, body } if name == PASSKEYS => {
+                self.on_passkey(tab, body)
             }
             PageEvent::Load(LoadState::Started { .. }) => {
                 self.lower_now(tab);

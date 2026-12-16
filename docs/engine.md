@@ -61,8 +61,10 @@ engine, and `RTCPeerConnection` stays undefined after `enable-webrtc`,
   for calls.
 - **DRM doesn't work.** There is no Widevine for WebKitGTK, so Netflix,
   Spotify, Disney+ and similar sites can't play.
-- **Passkeys and security keys don't work.** Sites that offer a passkey fall
-  back to a password.
+- **Passkeys and security keys don't work** on the engine's own. Sites that
+  offer a passkey fall back to a password, unless Settings › Passwords ›
+  Bitwarden › Bitwarden passkeys is on: then Copper answers with the
+  passkeys in the Bitwarden vault ([passkeys.md](passkeys.md)).
 
 ## Which package `install.sh` picks
 

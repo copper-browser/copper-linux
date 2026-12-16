@@ -1069,7 +1069,28 @@ fn build_bw(ui: &Rc<Ui>) {
             rows.push(out.upcast());
         }
     }
+    if snap.bw_state.is_some()
+        && let Some(shell) = ui.shell.upgrade()
+    {
+        rows.push(passkeys_row(&shell).upcast());
+    }
     put(ui, "bw", &ui.bw, rows);
+}
+
+/// Settings › Passwords › Bitwarden › Bitwarden passkeys (off by default):
+/// Copper answers sites' passkey requests with the vault's passkeys and
+/// saves new ones there (`copper_shell_core::forms::passkeys`). WebKitGTK
+/// has no WebAuthn of its own, so with it on Copper is the only
+/// authenticator. Pages pick it up when they next load.
+fn passkeys_row(shell: &Shell) -> adw::SwitchRow {
+    let on = shell.settings().bool_or(keys::BW_PASSKEYS, false);
+    switch(
+        shell,
+        "Bitwarden passkeys",
+        "Sign in with passkeys saved in Bitwarden, and save new ones there (WebAuthn, FIDO2). Copper asks before each one; pages pick it up when they next load",
+        on,
+        keys::BW_PASSKEYS,
+    )
 }
 
 /// Mac `BitwardenCard` "Auto-lock": 5, 15 or 60 minutes, or never (0).

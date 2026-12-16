@@ -2,7 +2,7 @@
 
 Source of truth: `/Users/felipearce/src/copper-ref/Sources/Search/` (read-only). This is **extraction only**, not the Rust port; regenerate via `python3 js/extract.py` after Swift changes. One row per static literal/call site (even repeated bodies), plus the bundled `.js` resources and canvas HTML's inline module. The header names the *literal opening line*, not the Swift call site for shared constants. `/*INTERP: expr*/` replaces each Swift `\(expr)` or raw `\#(expr)` interpolation; these templates are **not executable until their placeholders are substituted**. Ordinary Swift string escapes are decoded to the JavaScript body seen by WebKit; multiline indentation is stripped as Swift does. Dynamic user-supplied `browser_evaluate`, bench `js`, and third-party extension user code cannot have static bodies extracted.
 
-`eval` means `evaluateJavaScript` or `callAsyncJavaScript` (the latter is a function body, not a standalone expression); unless noted, world is WebKit's `.page`. Shared `Page.helper`, `Ultrafast.script`, and `Trail.script` are installed lazily with eval, not at documentStart. A bundled module is loaded by its HTML page, not a WKUserScript. The macOS-specific animated backdrop, passkeys, extension shims, and PiP float do not block Linux v1.
+`eval` means `evaluateJavaScript` or `callAsyncJavaScript` (the latter is a function body, not a standalone expression); unless noted, world is WebKit's `.page`. Shared `Page.helper`, `Ultrafast.script`, and `Trail.script` are installed lazily with eval, not at documentStart. A bundled module is loaded by its HTML page, not a WKUserScript. The macOS-specific animated backdrop, extension shims, and PiP float do not block Linux v1; the passkey shim is curated as `forms/passkeys.js` (Bitwarden passkeys).
 
 **Coverage:** 140 extracted scripts across 30 Swift files, 2 bundled `.js` resources and 1 inline HTML module; 50 interpolation-bearing templates; 8 distinct script message handler names.
 
@@ -160,7 +160,7 @@ Source of truth: `/Users/felipearce/src/copper-ref/Sources/Search/` (read-only).
 | `officeImages` | `Tab.swift:352` | `ImageRelay.name` | page | `{src:string}` | yes |
 | `officeStore` | `Tab.swift:353` | `StoreRelay.name` | page | `{placed:pageID} or {add:true}` | no (extension store) |
 | `officeForms` | `Tab.swift:354` | `FormRelay.name` | page | `{kind, user?,password?,typing?,rect?,field?,hint?,on?}` | yes |
-| `copperPasskeys` | `Tab.swift:355` | `Passkeys.name` | page | `{kind,origin,rpId,requestId,publicKey…}, reply` | no (passkeys) |
+| `copperPasskeys` | `Tab.swift:355` | `Passkeys.name` | page | `{kind,origin,rpId,requestId,publicKey…}, reply` | yes, while Bitwarden passkeys are on (one-way; the answer goes back through `forms/passkeys_answer.js`) |
 | `canvas` | `Fork/Canvas/CanvasHost.swift:301,320` | `CanvasHost.handler` | page (bundled main frame) | `{type, b64?,ids?,people?,url?,msg?…} or JSON string` | yes |
 | `copperFrame` | `Fork/Canvas/CanvasFrames.swift:67` | `CanvasHost.frameHandler` | isolated CopperCanvasFrames | `{kind,name,url?,title?,icon?}` | yes |
 

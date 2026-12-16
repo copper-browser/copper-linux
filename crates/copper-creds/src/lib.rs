@@ -12,6 +12,9 @@
 //!   `Browser.swift`), pure.
 //! - [`site`] — registrable domains and vault URI matching; [`origin`] —
 //!   the exact address (scheme, host, port) a login belongs to; [`totp`] codes.
+//! - [`passkey`] — WebAuthn's shapes and ES256 signing for the page
+//!   authenticator that signs with Bitwarden's vault passkeys
+//!   ([`bitwarden::passkeys`]).
 //!
 //! Nothing here logs a secret, puts one on a command line, or writes one to
 //! disk outside the platform store and private session files (0600 on Unix;
@@ -22,6 +25,7 @@ pub mod credential;
 pub mod offer;
 pub mod onepassword;
 pub mod origin;
+pub mod passkey;
 mod process;
 /// A private Secret Service for tests (its own D-Bus + gnome-keyring).
 /// Linux only: Windows has no daemon to stand up — Credential Manager is

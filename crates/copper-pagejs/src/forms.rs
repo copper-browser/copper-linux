@@ -22,6 +22,27 @@ pub fn without_passkeys() -> UserScript {
     UserScript::new(Script::WithoutPasskeys, json!({}))
 }
 
+/// Copper's page authenticator for Bitwarden passkeys: document start, main
+/// frame. `fallback` (Windows): requests Copper doesn't answer go to the
+/// engine's own `navigator.credentials`. Install only while the switch is on.
+/// `token` (fresh per page) goes with every request, so Copper hears only
+/// this script and not a frame posting to the handler.
+pub fn passkeys(fallback: bool, token: &str) -> UserScript {
+    UserScript::new(
+        Script::Passkeys,
+        json!({ "fallback": fallback, "token": token }),
+    )
+}
+
+/// Hand `result` to passkey request `id`; `true` when it was still
+/// waiting. Pin it to the request's origin with [`Call::at`].
+pub fn passkeys_answer(id: &str, result: &serde_json::Value) -> Call<bool> {
+    Call::new(
+        Script::PasskeysAnswer,
+        json!({ "id": id, "result": result }),
+    )
+}
+
 /// Field groups `hasFields` understands.
 pub const GROUPS: [&str; 4] = ["login", "card", "identity", "other"];
 

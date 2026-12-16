@@ -225,6 +225,10 @@ async fn all(run: &Rc<Run>) {
         no_keyring(run).await;
         return;
     }
+    if std::env::var("COPPER_FORMS_PHASE").is_ok_and(|p| p == "passkeys") {
+        passkeys(run).await;
+        return;
+    }
     let v = run.forms.vault.clone();
     let ready = run.until(25, || v.snapshot().keyring_ready()).await;
     run.check(
@@ -1005,4 +1009,266 @@ async fn no_keyring(run: &Rc<Run>) {
         "",
     );
     run.shell.close(&tab);
+}
+
+// MARK: Bitwarden passkeys (`e2e/passkeys.sh`, COPPER_FORMS_PHASE=passkeys)
+
+/// The passkey sheet on the window, once it is up (`None` after `secs`).
+async fn passkey_sheet(run: &Rc<Run>, secs: u64) -> Option<adw::AlertDialog> {
+    let start = Instant::now();
+    loop {
+        if let Some(a) = run
+            .shell
+            .window()
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+        {
+            return Some(a);
+        }
+        if start.elapsed() > Duration::from_secs(secs) {
+            return None;
+        }
+        Run::sleep(80).await;
+    }
+}
+
+/// The page's answer for `kind` (`window.__results[kind]`), once there.
+async fn passkey_result(run: &Rc<Run>, tab: &TabId, kind: &str, secs: u64) -> Value {
+    let start = Instant::now();
+    let expr = format!("window.__results && window.__results[{kind:?}] || null");
+    loop {
+        let v = run.js(tab, &expr).await;
+        if !v.is_null() {
+            return v;
+        }
+        if start.elapsed() > Duration::from_secs(secs) {
+            return Value::Null;
+        }
+        Run::sleep(100).await;
+    }
+}
+
+/// Answer the sheet with `response`; its heading.
+async fn answer_sheet(run: &Rc<Run>, response: &str, shot: &str) -> Option<String> {
+    let sheet = passkey_sheet(run, 15).await?;
+    let heading = sheet.heading().map(|h| h.to_string());
+    Run::sleep(300).await;
+    run.shot(shot);
+    sheet.emit_by_name::<()>("response", &[&response]);
+    sheet.close();
+    Run::sleep(200).await;
+    heading
+}
+
+fn vault_counter(state: &str) -> Option<String> {
+    let st: Value = serde_json::from_slice(&std::fs::read(state).ok()?).ok()?;
+    st["items"].as_array()?.iter().find_map(|i| {
+        (i["id"] == "i-passkey")
+            .then(|| {
+                i["login"]["fido2Credentials"][0]["counter"]
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .flatten()
+    })
+}
+
+/// Bitwarden passkeys: off, nothing on the page; on, Copper's authenticator
+/// answers a localhost relying party with the vault's passkey after the
+/// sheet, the signature verifies with WebCrypto, the counter is written
+/// back; Cancel is a bare NotAllowedError; a new passkey is saved to the
+/// vault and then signs in through the chooser; a tab behind gets nothing;
+/// off again, nothing on the page.
+async fn passkeys(run: &Rc<Run>) {
+    use copper_shell_core::forms::keys::BW_PASSKEYS;
+    let state = std::env::var("BW_MOCK_STATE").unwrap_or_default();
+    let present = "[typeof window.PublicKeyCredential, !!window.__copperPasskeys]";
+
+    // Off (the default): nothing of Copper's on the page.
+    let off_by_default = !run.shell.settings().bool_or(BW_PASSKEYS, false);
+    let tab = run.open("passkeys.html").await;
+    let before = run.js(&tab, present).await;
+    run.check(
+        "passkeys: off by default, nothing injected",
+        off_by_default && before[1] == json!(false),
+        format!("{before}"),
+    );
+    run.check(
+        "passkeys: off, WebKitGTK alone has no PublicKeyCredential",
+        before[0] == json!("undefined"),
+        format!("{before}"),
+    );
+
+    // Bitwarden, unlocked (the mock).
+    let v = run.forms.vault.clone();
+    let vv = v.clone();
+    let r = rt::run(async move {
+        let r = vv
+            .bw
+            .lock()
+            .await
+            .login(USER, "correct horse", None, None)
+            .await;
+        vv.refresh().await;
+        r.map_err(|e| e.to_string())
+    })
+    .await;
+    run.check(
+        "passkeys: Bitwarden mock unlocked with a passkey for localhost",
+        v.snapshot().bw_unlocked(),
+        format!("{r:?}"),
+    );
+
+    // On: the next load has Copper's authenticator.
+    run.shell.update_settings(|s| s.set(BW_PASSKEYS, true));
+    Run::sleep(1200).await;
+    run.shell.reload(&tab);
+    run.loaded(&tab).await;
+    let after = run.js(&tab, present).await;
+    run.check(
+        "passkeys: on, the page has Copper's PublicKeyCredential",
+        after == json!(["function", true]),
+        format!("{after}"),
+    );
+
+    // Sign in with the vault's passkey (the site lists it).
+    run.js(&tab, "window.__start('signin')").await;
+    let heading = answer_sheet(run, "use0", "passkeys-01-sheet").await;
+    run.check(
+        "passkeys: the sheet names the site and the account",
+        heading.as_deref()
+            == Some("Sign in to localhost with your Bitwarden passkey (ann@example.com)"),
+        format!("{heading:?}"),
+    );
+    let got = passkey_result(run, &tab, "signin", 20).await;
+    run.check(
+        "passkeys: sign-in answered with the vault passkey",
+        got["ok"] == json!(true)
+            && got["vault"] == json!(true)
+            && got["type"] == json!("public-key"),
+        format!("{got}"),
+    );
+    run.check(
+        "passkeys: the signature verifies (WebCrypto, the passkey's public key)",
+        got["verified"] == json!(true),
+        format!("{got}"),
+    );
+    run.check(
+        "passkeys: client data, rpId hash, flags UP|UV|BE|BS",
+        got["clientData"] == json!(true)
+            && got["rpIdHash"] == json!(true)
+            && got["flags"] == json!(0x1D),
+        format!("{got}"),
+    );
+    run.check(
+        "passkeys: counter 5 signed as 6 and written back",
+        got["counter"] == json!(6) && vault_counter(&state).as_deref() == Some("6"),
+        format!("page {} vault {:?}", got["counter"], vault_counter(&state)),
+    );
+    run.check(
+        "passkeys: the user handle is the vault's",
+        got["userHandle"] == json!(copper_creds::passkey::b64url(b"ann-handle")),
+        format!("{}", got["userHandle"]),
+    );
+    run.check(
+        "passkeys: the answer is a PublicKeyCredential",
+        got["isPublicKeyCredential"] == json!(true),
+        "",
+    );
+
+    // Cancel: a bare NotAllowedError.
+    run.js(&tab, "window.__start('signin')").await;
+    let asked = answer_sheet(run, "cancel", "passkeys-02-cancel")
+        .await
+        .is_some();
+    let got = passkey_result(run, &tab, "signin", 10).await;
+    run.check(
+        "passkeys: Cancel is a bare NotAllowedError",
+        asked && got["ok"] == json!(false) && got["name"] == json!("NotAllowedError"),
+        format!("{got}"),
+    );
+
+    // A new passkey, saved to Bitwarden.
+    run.js(&tab, "window.__start('create')").await;
+    let heading = answer_sheet(run, "use0", "passkeys-03-save").await;
+    let made = passkey_result(run, &tab, "create", 20).await;
+    run.check(
+        "passkeys: the save sheet names the site and the account",
+        heading.as_deref() == Some("Save a passkey for localhost in Bitwarden (newbie)"),
+        format!("{heading:?}"),
+    );
+    run.check(
+        "passkeys: create answered (ES256, attested, 16-byte id)",
+        made["ok"] == json!(true)
+            && made["clientData"] == json!(true)
+            && made["rpIdHash"] == json!(true)
+            && made["flags"] == json!(0x5D)
+            && made["algorithm"] == json!(-7)
+            && made["attestation"] == json!(true)
+            && made["idLength"] == json!(16),
+        format!("{made}"),
+    );
+    let vault_has = rt::run({
+        let v = v.clone();
+        async move { v.bw.lock().await.passkeys_matching("localhost", &[]) }
+    })
+    .await
+    .unwrap_or_default();
+    run.check(
+        "passkeys: Bitwarden holds the new passkey",
+        vault_has.iter().any(|p| p.user_name == "newbie"),
+        format!(
+            "{:?}",
+            vault_has.iter().map(|p| p.label()).collect::<Vec<_>>()
+        ),
+    );
+
+    // Discoverable sign-in: a chooser of both; the new one signs.
+    run.js(&tab, "window.__start('discoverable')").await;
+    let heading = answer_sheet(run, "use1", "passkeys-04-chooser").await;
+    let got = passkey_result(run, &tab, "discoverable", 20).await;
+    run.check(
+        "passkeys: several passkeys are a chooser",
+        heading.as_deref() == Some("Sign in to localhost"),
+        format!("{heading:?}"),
+    );
+    run.check(
+        "passkeys: the new passkey signs in and verifies",
+        got["ok"] == json!(true)
+            && got["id"] == made["id"]
+            && got["verified"] == json!(true)
+            && got["counter"] == json!(0),
+        format!("{got}"),
+    );
+
+    // A tab behind (an agent's, say): refused, nobody asked.
+    let behind = run.shell.open(
+        &format!("{}passkeys.html", run.base),
+        OpenTab {
+            foreground: false,
+            ..Default::default()
+        },
+    );
+    run.loaded(&behind).await;
+    Run::sleep(1200).await;
+    run.js(&behind, "window.__start('signin')").await;
+    let got = passkey_result(run, &behind, "signin", 10).await;
+    let asked = passkey_sheet(run, 1).await.is_some();
+    run.check(
+        "passkeys: a tab behind is refused without a sheet",
+        !asked && got["name"] == json!("NotAllowedError"),
+        format!("{got} sheet {asked}"),
+    );
+
+    // Off again: the next load has nothing of Copper's.
+    run.shell.update_settings(|s| s.set(BW_PASSKEYS, false));
+    Run::sleep(1200).await;
+    run.shell.reload(&tab);
+    run.loaded(&tab).await;
+    let off = run.js(&tab, present).await;
+    run.check(
+        "passkeys: off again, nothing injected",
+        off == json!(["undefined", false]),
+        format!("{off}"),
+    );
 }

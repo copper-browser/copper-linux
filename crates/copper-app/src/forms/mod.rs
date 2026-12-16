@@ -5,6 +5,8 @@
 //!
 //! * [`offer`] — the save offer: a quiet capsule over the top of the page.
 //! * [`picker`] — the saved accounts in a small list under the box.
+//! * [`passkey`] — the sheet that asks before a Bitwarden passkey is used
+//!   or saved.
 //! * [`keyring`] — the Secret Service, looked at without opening it.
 //! * [`settings`] — Settings › Passwords.
 //! * [`import`] — the "Bring in from Chrome, Chromium or Brave" sheet.
@@ -19,6 +21,7 @@ pub use copper_shell_core::forms::{
 pub mod import;
 pub mod keyring;
 pub mod offer;
+pub mod passkey;
 pub mod picker;
 #[cfg(debug_assertions)]
 pub mod selftest;
@@ -63,6 +66,18 @@ impl FormsUi for GtkForms {
         rows: Vec<Row>,
     ) -> picker::Picker {
         picker::show(shell, forms, tab, slot, rect, rows)
+    }
+
+    // WebKitGTK has no WebAuthn: Copper is the only authenticator.
+    const PASSKEY_FALLBACK: bool = false;
+
+    fn ask_passkey(
+        shell: &Shell,
+        _tab: &TabId,
+        ask: copper_shell_core::forms::PasskeyAsk,
+        answer: Box<dyn FnOnce(copper_shell_core::forms::PasskeyAnswer)>,
+    ) {
+        passkey::ask(shell, ask, answer)
     }
 }
 

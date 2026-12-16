@@ -262,6 +262,12 @@ scripts! {
     FormsRelay = "forms/relay.js", UserScript(DocumentEnd, MainFrame), Page, None;
     /// Hides `PublicKeyCredential` so sites fall back to the password.
     WithoutPasskeys = "forms/without_passkeys.js", UserScript(DocumentStart, AllFrames), Page, None;
+    /// Copper's page authenticator (Bitwarden passkeys): `PublicKeyCredential`
+    /// and `navigator.credentials` posting to copperPasskeys. Only while
+    /// the switch is on.
+    Passkeys = "forms/passkeys.js", UserScript(DocumentStart, MainFrame), Page, None;
+    /// Copper's answer to a waiting passkey request (pin it with `Call::at`).
+    PasskeysAnswer = "forms/passkeys_answer.js", Call, Page, None;
     /// Fill the sign-in pair.
     FormsFillLogin = "forms/fill_login.js", Call, Page, None;
     /// An agent's sign-in (secret redaction): only into a real, shown password box beside its account; 'ok' or why not.
