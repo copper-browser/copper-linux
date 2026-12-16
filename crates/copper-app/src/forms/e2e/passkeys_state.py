@@ -30,7 +30,7 @@ state_path, site, port = sys.argv[2], sys.argv[3], sys.argv[4]
 work = os.path.dirname(state_path)
 
 pem = os.path.join(work, "passkey.pem")
-subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt", "ec_param_enc:named_curve",
                 "-out", pem], check=True, capture_output=True)
 pkcs8 = subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", pem, "-outform", "DER"],
                        check=True, capture_output=True).stdout
