@@ -75,8 +75,11 @@ What it installs:
   and `/usr/share/icons/hicolor/scalable/apps/com.copperbrowser.Copper.svg`
 - `/usr/share/metainfo/com.copperbrowser.Copper.metainfo.xml`
 - `/etc/apparmor.d/copper` (a conffile)
-- `LICENSE-MIT` and `NOTICE` under `/usr/share/doc/copper/`;
-  cargo-deb's `license-file` field installs the Apache license text there too.
+- `LICENSE-MIT` and `NOTICE` under `/usr/share/doc/copper/`, and `copyright`
+  there from `packaging/debian/copyright` (cargo-deb's `license-file`): DEP-5,
+  Apache-2.0 by reference to `/usr/share/common-licenses/Apache-2.0` (lintian
+  fails the build on the full Apache text) plus the MIT notice for the portions
+  from Search.
 
 Control fields:
 
