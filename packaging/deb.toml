@@ -33,7 +33,10 @@ path = "lib.rs"
 name = "copper"
 maintainer = "Copper <copper-browser@users.noreply.github.com>"
 copyright = "2026, Collin Rijock and Felipe Arce"
-license-file = ["@ROOT@/LICENSE", "0"]
+# A ready DEP-5 file (cargo-deb copies it as is): Apache-2.0 by reference to
+# /usr/share/common-licenses/Apache-2.0 (lintian errors on the full text) plus
+# the MIT notice for the portions from Search.
+license-file = ["@ROOT@/packaging/debian/copyright", "0"]
 section = "web"
 priority = "optional"
 extended-description = """\
