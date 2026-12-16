@@ -8,7 +8,7 @@
 // request's origin). `fallback` (Windows): what Copper doesn't answer goes to the
 // engine's own navigator.credentials, kept from before this replaced it.
 // Only an error's name reaches the page (NotAllowedError, standard wording).
-function ({ fallback, token }) {
+({ fallback, token }) => {
   if (window.__copperPasskeys || !window.isSecureContext) return;
   try { Object.defineProperty(window, '__copperPasskeys', { value: true }); } catch (_) { return; }
 
