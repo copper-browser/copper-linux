@@ -7,8 +7,13 @@
 # The four builds run in parallel, each in an Ubuntu 24.04 container on the engine (arm64 under
 # qemu: slow), exported to dist/parts/; assemble writes dist/publish/; publish (tags only) uploads
 # it with a pinned gh as exowatt-woodpecker-bot (secret github_release_token).
+# engine-153: the lab engine VMs (153, 154) only. The office Mac mini's engine runs linux/amd64
+# containers through Rosetta, where bwrap cannot install its seccomp filter, so flatpak-builder
+# fails there (v0.8.2 pipeline #152); its agents carry no engine-<vmid> key, so this keeps the
+# release off them (proxmox-management deploy/woodpecker/dagger-ci-setup.sh).
 labels:
   tier: "0"
+  engine-153: prefer
 when:
   - event: tag
     ref: refs/tags/v*
