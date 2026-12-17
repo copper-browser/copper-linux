@@ -3,8 +3,8 @@
 # runs INSIDE a ci-dagger container (Debian trixie rust image or Ubuntu 24.04), never on the
 # Roadrunner host:
 #
-#   bash ci/check.sh test     # rustfmt, clippy -D warnings, headless weston + session bus,
-#                             # copper-cloud live server on native PostgreSQL, cargo test
+#   bash ci/check.sh test     # rustfmt, Forge clippy -D warnings, headless weston + session bus,
+#                             # copper-cloud live server on native PostgreSQL, Forge test
 #   bash ci/check.sh lint     # shellcheck, desktop entry, AppStream, AppArmor, Flatpak manifest
 #   bash ci/check.sh canvas   # the vendored canvas page is the pinned canvas-app build
 #
@@ -12,6 +12,10 @@
 # isolated database on native PostgreSQL, never a container).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+TMPDIR=${TMPDIR:-/run/ci-tmp}
+case "$TMPDIR" in /tmp|/tmp/*) TMPDIR=/run/ci-tmp ;; esac
+export TMPDIR
+mkdir -p "$TMPDIR"
 
 # copper-cloud server for crates/copper-cloud/tests/live_server.rs: the pinned public release
 # (copper-browser/copper-cloud v0.8.1), checked against its published SHA256SUMS.
@@ -21,10 +25,10 @@ COPPER_CLOUD_SHA256_AARCH64=e6877aa2d49e014d9f8997b8ee45f007271e11d7a70fb41a3feb
 
 test_suite() {
   cargo fmt --all --check
-  cargo clippy --workspace --all-targets --locked -- -D warnings
+  forge clippy --workspace --all-targets --locked -- -D warnings
 
   # Headless weston (pixman, 1440x900) and a private session bus, as bin/dbx gives the devbox.
-  rt=$(mktemp -d /tmp/xdg.XXXXXX)
+  rt=$(mktemp -d "$TMPDIR/xdg.XXXXXX")
   chmod 700 "$rt"
   export XDG_RUNTIME_DIR="$rt"
   dbus-daemon --session --address="unix:path=$rt/bus" --fork --print-pid >"$rt/dbus.pid"
@@ -44,8 +48,8 @@ test_suite() {
   esac
   : "${COPPER_CLOUD_TEST_DATABASE_URL:?run with ci-dagger --pg-admin-url --database-env=COPPER_CLOUD_TEST_DATABASE_URL}"
   tarball="copper-cloud-${COPPER_CLOUD_VERSION}-linux-${arch}.tar.gz"
-  dir=$(mktemp -d /tmp/copper-cloud.XXXXXX)
-  curl -fsSL --retry 5 --retry-delay 3 -o "$dir/$tarball" \
+  dir=$(mktemp -d "$TMPDIR/copper-cloud.XXXXXX")
+  timeout 120 curl -fsSL --connect-timeout 10 --max-time 120 --retry 5 --retry-delay 3 -o "$dir/$tarball" \
     "https://github.com/copper-browser/copper-cloud/releases/download/v${COPPER_CLOUD_VERSION}/$tarball"
   echo "$sum  $dir/$tarball" | sha256sum -c -
   tar -xzf "$dir/$tarball" -C "$dir" copper-cloud
@@ -53,7 +57,7 @@ test_suite() {
   export COPPER_CLOUD_BIN="$dir/copper-cloud" COPPER_CLOUD_REQUIRE_LIVE=1
 
   # --no-fail-fast: one failing test binary must not hide the others.
-  cargo test --workspace --locked --no-fail-fast || {
+  forge test --workspace --locked --no-fail-fast || {
     echo "--- weston log" >&2
     cat "$rt/weston.log" >&2 || true
     exit 1
@@ -66,8 +70,7 @@ lint() {
   desktop-file-validate packaging/share/com.copperbrowser.Copper.desktop
   appstreamcli validate --no-net packaging/share/com.copperbrowser.Copper.metainfo.xml
   apparmor_parser -Q -K -T packaging/debian/copper.apparmor
-  # Flatpak manifest parses (with cargo sources from Cargo.lock).
-  packaging/flatpak/vendor.sh
+  # Flatpak manifest parses; its Forge-built binary is supplied by build.sh.
   err=$(mktemp)
   flatpak-builder --show-manifest packaging/flatpak/com.copperbrowser.Copper.yml >/dev/null 2>"$err"
   if [ -s "$err" ]; then cat "$err"; exit 1; fi
