@@ -1,16 +1,16 @@
 # Roadrunner CI (Woodpecker + Dagger, https://cicd.apps.exowatt.com); replaces .github/workflows/ci.yml.
 # `$$` escapes `$`. The three steps run in parallel and report independently (fail-fast off).
 #
-# test: rustfmt, Forge clippy -D warnings, and Forge tests on Ubuntu 24.04 (WebKitGTK 2.52,
-#   the floor Cargo.toml's feature flags need), x86_64 only.
+# test: rustfmt, clippy -D warnings, cargo test on Debian 13 (trixie: GTK 4.18, libadwaita 1.7,
+#   WebKitGTK 2.52, the floors Cargo.toml's feature flags need; bookworm is too old), x86_64 only.
 #   GUI/WebKit tests on a headless weston + private session bus; the copper-cloud live test against
 #   the pinned copper-cloud v0.8.1 release on native PostgreSQL (--pg-admin-url, never a container).
 #   The ci-dagger container (default seccomp, no CAP_SYS_ADMIN, no AppArmor profile to grant
 #   `userns`) cannot give WebKit's bubblewrap sandbox its user namespace, so the sandbox is off
 #   here: the throwaway container is the sandbox (docs/headless.md "The WebKit sandbox").
 # windows-clippy: the shared toolkit-free crates through clippy for x86_64-pc-windows-msvc
-#   (cargo-xwin is a third-party Cargo adapter; its compile invocation runs through the Forge shim).
-#   Their tests need a Windows machine and are not run here.
+#   (cargo-xwin, as crates/copper-shell-core/README.md and copper-windows do). Their tests need a
+#   Windows machine and are not run here.
 # packaging-lint: shellcheck, desktop-file-validate, appstreamcli, apparmor_parser, Flatpak
 #   manifest, on Ubuntu 24.04 like the GitHub job.
 labels:
@@ -25,30 +25,30 @@ steps:
   - name: test
     image: bash
     depends_on: []
-    # Forge runs in ci-dagger's Ubuntu 24.04 container (glibc 2.39); this keeps the WebKitGTK
-    # input/focus and MCP text checks on their tested WebKitGTK/Weston stack. --kache supplies
-    # Forge's remote-store credentials (read-only on pull requests).
+    # --kache (ci-dagger v0.16.0): shared Rust compiler cache, read-only on pull requests; prints 'kache: disabled' until the VMs have the credential.
+    # Ubuntu 24.04 like the old GitHub runner: the WebKitGTK input/focus and MCP text checks
+    # depend on its WebKitGTK and weston (Debian trixie's differ). container-run keeps no cargo
+    # cache, so this compiles from scratch each run.
     commands:
       - >-
-        ci-dagger v0.18.0 container-run --src=. --repo=copper-linux --kache=file:///etc/woodpecker/kache.env --forge --shell=bash
+        ci-dagger v0.16.0 container-run --src=. --repo=copper-linux --kache=file:///etc/woodpecker/kache.env --shell=bash
         --image=public.ecr.aws/docker/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
         --apt=ca-certificates,curl,build-essential,pkg-config,libwebkitgtk-6.0-dev,libgtk-4-dev,libadwaita-1-dev,libsecret-1-dev,weston,dbus-daemon,dbus-bin,fonts-dejavu-core,gnome-keyring,libsecret-tools,python3,postgresql-client
-        --setup='mkdir -p /run/ci-tmp && curl -fsSL --connect-timeout 10 --max-time 120 -o /run/ci-tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init && echo "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  /run/ci-tmp/rustup-init" | sha256sum -c - && chmod +x /run/ci-tmp/rustup-init && /run/ci-tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none && export PATH=$$HOME/.cargo/bin:$$PATH && timeout 120 rustup toolchain install 1.100.1 --profile minimal --no-self-update && timeout 120 rustup component add clippy rustfmt --toolchain 1.100.1 && rustup default 1.100.1'
+        --setup='curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none'
         --pg-admin-url=file:///etc/woodpecker/pg-ci-test-url --database-url-scheme=postgres
         --database-env=COPPER_CLOUD_TEST_DATABASE_URL
-        --env=PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin --env=TMPDIR=/run/ci-tmp
         --env=WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 --env=RUST_BACKTRACE=1 --env=CARGO_TERM_COLOR=never
-        --run='bash ci/check.sh test'
+        --run='export PATH=$$HOME/.cargo/bin:$$PATH && rustup toolchain install && bash ci/check.sh test'
   - name: windows-clippy
     image: bash
     depends_on: []
     commands:
       - >-
-        ci-dagger v0.18.0 rust --src=. --repo=copper-linux --kache=file:///etc/woodpecker/kache.env --rust=1.100.1-trixie
+        ci-dagger v0.16.0 rust --src=. --repo=copper-linux --kache=file:///etc/woodpecker/kache.env --rust=1-trixie
         --apt=clang,lld,llvm --tools=cargo-xwin@0.23.1
         --env=XWIN_ACCEPT_LICENSE=1 --env=XWIN_CACHE_DIR=/cargo-target/xwin-cache
         --dep-cache=registry.dev.exowatt.com/cache --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
-        --run='timeout 120 rustup target add x86_64-pc-windows-msvc && cargo xwin clippy --locked --target x86_64-pc-windows-msvc
+        --run='rustup target add x86_64-pc-windows-msvc && cargo xwin clippy --locked --target x86_64-pc-windows-msvc
         -p copper-core -p copper-engine -p copper-pagejs -p copper-shield -p copper-creds -p copper-botpass
         -p copper-calendar -p copper-import -p copper-cloud -p copper-mcp -p copper-shell-core
         --all-targets -- -D warnings'
@@ -59,5 +59,5 @@ steps:
       - >-
         ci-dagger v0.10.1 container-run --src=. --repo=copper-linux
         --image=public.ecr.aws/docker/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
-        --apt=ca-certificates,curl,shellcheck,desktop-file-utils,appstream,apparmor,flatpak-builder
+        --apt=ca-certificates,curl,shellcheck,desktop-file-utils,appstream,apparmor,flatpak-builder,python3-aiohttp,python3-tomlkit
         --shell=bash --run='bash ci/check.sh lint'
