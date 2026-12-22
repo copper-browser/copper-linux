@@ -5,6 +5,10 @@ release dates.
 
 ## Unreleased
 
+### Changed
+
+- **Copper looks for updates every 15 minutes**, not every six hours.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.
