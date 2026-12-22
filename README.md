@@ -78,7 +78,7 @@ drive it through the same MCP tools.
 
 - No telemetry, no analytics, no crash reports sent anywhere. The only things
   that leave the computer are the pages you ask for, their icons, and a check
-  every six hours for a newer version.
+  every quarter hour for a newer version.
 - No sync, no account, no cloud, unless you link a Copper Cloud instance
   yourself.
 
