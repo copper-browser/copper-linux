@@ -1,7 +1,7 @@
 //! Knowing when there is a newer Copper (Mac: `Updater.swift`,
 //! `Fork/Updates.swift`, Settings › About).
 //!
-//! Every six hours (and on Check now) Copper reads the platform's
+//! Every quarter hour (and on Check now) Copper reads the platform's
 //! `copper-version.json` ([`Channel::feed`], the repo's GitHub releases);
 //! when it names a newer version it says "Copper X is available" once, with
 //! a Download button that opens the release page. It never replaces files:
@@ -26,8 +26,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// How often to look.
-const EVERY: f64 = 6.0 * 3600.0;
+/// How often to look: a new Copper shows by itself within the quarter hour,
+/// as on the Mac (copper-browser/Copper#324). Six hours sent people to
+/// Settings to look for it.
+const EVERY: f64 = 15.0 * 60.0;
 /// The most of an answer [`UpdatesApp::exchange`] reads.
 pub const MAX_ANSWER: usize = 4 * 1024 * 1024;
 
@@ -146,7 +148,8 @@ fn feed<P: Platform>() -> String {
 }
 
 /// At launch: read `updates.json`; look when due (a little after the window
-/// is up), then every hour see whether six have passed.
+/// is up), then every five minutes see whether it is due again, so a Copper
+/// that slept with the machine looks soon after it wakes.
 pub fn start<P: Platform>(shell: &Shell<P>, app: Rc<dyn UpdatesApp<P>>) {
     let managed = (app.channel().managed)();
     with::<P, _>(|s| s.app = Some(app));
@@ -178,7 +181,7 @@ pub fn start<P: Platform>(shell: &Shell<P>, app: Rc<dyn UpdatesApp<P>>) {
     let weak = shell.downgrade();
     P::Loop::spawn_local(async move {
         loop {
-            P::Loop::sleep(Duration::from_secs(3600)).await;
+            P::Loop::sleep(Duration::from_secs(300)).await;
             let Some(s) = weak.upgrade() else { break };
             check_if_due(&s);
         }

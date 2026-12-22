@@ -207,7 +207,7 @@ impl View {
             } else if let Some(e) = &error {
                 e.clone()
             } else if latest.is_none() {
-                "Not checked yet — Copper looks every six hours on its own".to_string()
+                "Not checked yet — Copper looks every quarter hour on its own".to_string()
             } else {
                 "Up to date".to_string()
             };
