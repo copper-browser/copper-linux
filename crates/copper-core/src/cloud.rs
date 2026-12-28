@@ -117,7 +117,7 @@ pub struct CloudSyncFile {
     pub extra: Map<String, Value>,
 }
 
-/// Changes made on this device to filing and kept tabs, not yet taken by the
+/// Changes made on this device to filing, kept tabs and spaces, not yet taken by the
 /// server (`CloudSync.Intents`). Each is numbered, so one made while a
 /// publish was on its way is not cleared by that publish's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -132,6 +132,9 @@ pub struct SpacesIntents {
     /// Folder id (uppercase) → number: deleted here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dissolved: BTreeMap<String, u64>,
+    /// Space id (uppercase) → number: deleted here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deleted: BTreeMap<String, u64>,
     /// The last number given.
     #[serde(default)]
     pub seq: u64,
@@ -139,12 +142,20 @@ pub struct SpacesIntents {
 
 impl SpacesIntents {
     pub fn is_empty(&self) -> bool {
-        self.filed.is_empty() && self.removed.is_empty() && self.dissolved.is_empty()
+        self.filed.is_empty()
+            && self.removed.is_empty()
+            && self.dissolved.is_empty()
+            && self.deleted.is_empty()
     }
 
     /// Forget every intent numbered `upto` or lower: the server has them.
     pub fn settle(&mut self, upto: u64) {
-        for m in [&mut self.filed, &mut self.removed, &mut self.dissolved] {
+        for m in [
+            &mut self.filed,
+            &mut self.removed,
+            &mut self.dissolved,
+            &mut self.deleted,
+        ] {
             m.retain(|_, n| *n > upto);
         }
     }

@@ -11,6 +11,15 @@ release dates.
 
 ### Fixed
 
+- **A frozen window no longer empties your bookmarks everywhere.** When
+  Copper's window didn't answer for 30 seconds during a Copper Cloud sync,
+  the sync read it as no bookmarks (or spaces, settings, open tabs) and sent
+  that to your other devices. It now sends nothing and tries again.
+- **A lost session no longer deletes your spaces everywhere.** If Copper
+  started without its saved session (or with an old one) while Copper Cloud
+  synced spaces, it told your other devices that every space was deleted. Now
+  a space only goes when you delete it; the missing ones come back from the
+  cloud (Mac copper-browser/Copper#328).
 - **Settings only the Mac has stay on Copper Cloud.** Changing a setting on
   Linux erased the ones Linux doesn't know (the see-through window, the
   right-click actions) for your Macs. They now stay, and so does anything a

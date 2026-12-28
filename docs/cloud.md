@@ -213,10 +213,10 @@ ways: the copy last synced, this computer's, and the server's.
 Spaces add one rule: **a computer only overwrites what was changed on it.**
 Copper notes each change you make here to kept tabs and folders — filing a
 tab, taking it out of a folder, saving, unsaving or removing a kept tab,
-deleting a folder, whether by hand, by dragging or through an agent's
+deleting a folder or a space, whether by hand, by dragging or through an agent's
 tools. For anything the server already has, only those changes go up;
-anything else this computer has (a session copied from another computer,
-folders it never got) is taken back to the server's copy instead of
+anything else this computer has or lacks (a session copied from another
+computer, a lost one, folders it never got) is taken back to the server's copy instead of
 published. The notes are kept in `cloud-sync.json`, so a change made
 offline still goes up after a relaunch, and each is dropped once the server
 has it. The first spaces sync after launch, and after every reconnect,
@@ -236,6 +236,10 @@ folder that still holds tabs, Copper stops and asks:
 Every spaces publish and apply is logged (`cloud publish|apply doc=spaces
 v=… unfiled=N removed=M folders-=K held=yes|no`), in the log and in the
 cloud's own log.
+
+A sync reads the browser through its window. If the window doesn't answer
+(frozen for 30 seconds, or closing), nothing is sent and nothing pulled is
+taken as applied; that part syncs again a few seconds later.
 
 History is not a document. New visits go up in batches. Other devices'
 visits come down from where the last pull stopped. Copper pulls at sign-in,
