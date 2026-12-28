@@ -247,12 +247,16 @@ impl ShellView<Gtk> for GtkView {
         dialog.present(Some(&self.window));
     }
 
-    /// Closing the window writes everything; a light/dark switch of the
-    /// system redraws the tints. Then the window shows.
+    /// Closing the window writes everything, once nothing is downloading or
+    /// the person said to quit anyway; a light/dark switch of the system
+    /// redraws the tints. Then the window shows.
     fn present(&self, shell: &Shell) {
         let weak = shell.downgrade();
         self.window.connect_close_request(move |_| {
             if let Some(s) = weak.upgrade() {
+                if crate::app::asks_to_quit(&s) {
+                    return glib::Propagation::Stop;
+                }
                 s.shutdown();
             }
             glib::Propagation::Proceed
