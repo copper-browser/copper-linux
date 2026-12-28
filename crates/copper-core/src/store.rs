@@ -439,6 +439,22 @@ impl Store {
         write_atomic(&path, &bytes, T::FILE.secret(), true)
     }
 
+    /// Write a typed file whose previous version the user asked to be rid
+    /// of: the `.bak` that holds it goes too.
+    pub fn save_forgetting<T: FileModel>(&self, value: &T) -> Result<(), StoreError> {
+        let path = self.path(T::FILE);
+        let bytes = json::encode(value, T::FILE.style()).map_err(|e| StoreError::Json {
+            path: path.clone(),
+            source: e,
+        })?;
+        write_atomic(&path, &bytes, T::FILE.secret(), false)?;
+        let bak = backup_path(&path);
+        match fs::remove_file(&bak) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(StoreError::io(&bak, e)),
+            _ => Ok(()),
+        }
+    }
+
     /// Write raw JSON to a file atomically (with `.bak` rotation).
     pub fn save_value(&self, f: DataFile, value: &Value) -> Result<(), StoreError> {
         let path = self.path(f);
