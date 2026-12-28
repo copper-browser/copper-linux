@@ -35,8 +35,13 @@
 //! would unfile or remove more than [`super::intent::HOLD_OVER`] kept tabs
 //! (or drop a folder still holding tabs, going out) is held
 //! ([`SyncStatus::held`]) until [`SyncEngine::resolve_hold`].
+//!
+//! A browser that does not answer ([`super::adapter::NoAnswer`]: a frozen window, or one
+//! closing) stops the sync it happened in: nothing is sent, and a pull that
+//! may not have been applied leaves the base as it was. It is tried again
+//! [`RETRY`] later.
 
-use super::adapter::{BrowserState, LiveKept};
+use super::adapter::{Answer, BrowserState, LiveKept, NO_ANSWER};
 use super::delete::{self, Here, Outcome, Selector};
 use super::history::{self, Upload, Visit};
 use super::intent::{self, Loss};
@@ -58,6 +63,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+/// How long after the browser did not answer its domain is synced again.
+const RETRY: Duration = Duration::from_secs(5);
 
 /// One sync domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -281,6 +289,8 @@ struct EState {
     history_retry: Option<JoinHandle<()>>,
     forgotten: BTreeMap<String, f64>,
     applying: bool,
+    /// Domains to sync again because the browser did not answer.
+    retrying: BTreeSet<Domain>,
     tasks: Vec<JoinHandle<()>>,
     /// The server's spaces come first: at launch, on reconnect, after a reset.
     fresh: bool,
@@ -379,12 +389,13 @@ impl Doc for BookmarksDoc {
 
 /// How one whole-document domain is built, merged and applied.
 struct Ops<T> {
-    build: fn(&SyncEngine, Option<&T>) -> T,
+    build: fn(&SyncEngine, Option<&T>) -> Answer<T>,
     merge: fn(Option<&T>, &T, &T) -> T,
-    apply: fn(&SyncEngine, &T, Option<&T>),
+    /// An error: it may not have been applied.
+    apply: fn(&SyncEngine, &T, Option<&T>) -> Answer<()>,
     /// May this document be applied here (`true`) or sent (`false`), at this
     /// version, over this base? Logged; `false` holds it.
-    admit: fn(&SyncEngine, bool, i64, Option<&T>, &T) -> bool,
+    admit: fn(&SyncEngine, bool, i64, Option<&T>, &T) -> Answer<bool>,
 }
 
 const SPACES: Ops<SpacesDoc> = Ops {
@@ -394,31 +405,37 @@ const SPACES: Ops<SpacesDoc> = Ops {
     admit: |e, incoming, version, base, doc| e.admit_spaces(incoming, version, base, doc),
 };
 const SETTINGS: Ops<SettingsDoc> = Ops {
-    build: |e, _| SettingsDoc {
-        v: 1,
-        values: copper_core::settings::filter_cloud_values(&e.inner.browser.settings()),
-        extra: Default::default(),
+    build: |e, _| {
+        Ok(SettingsDoc {
+            v: 1,
+            values: copper_core::settings::filter_cloud_values(&e.inner.browser.settings()?),
+            extra: Default::default(),
+        })
     },
     merge: merge::settings,
-    admit: |_, _, _, _, _| true,
+    admit: |_, _, _, _, _| Ok(true),
     apply: |e, doc, _| {
         e.inner
             .browser
-            .apply_settings(&copper_core::settings::filter_cloud_values(&doc.values))
+            .apply_settings(&copper_core::settings::filter_cloud_values(&doc.values));
+        e.inner.browser.settings().map(drop)
     },
 };
 const BOOKMARKS: Ops<BookmarksDoc> = Ops {
-    build: |e, _| BookmarksDoc {
-        v: 1,
-        roots: e.inner.browser.bookmarks(),
-        extra: Default::default(),
+    build: |e, _| {
+        Ok(BookmarksDoc {
+            v: 1,
+            roots: e.inner.browser.bookmarks()?,
+            extra: Default::default(),
+        })
     },
     merge: merge::bookmarks,
-    admit: |_, _, _, _, _| true,
+    admit: |_, _, _, _, _| Ok(true),
     apply: |e, doc, _| {
-        if e.inner.browser.bookmarks() != doc.roots {
+        if e.inner.browser.bookmarks()? != doc.roots {
             e.inner.browser.replace_bookmarks(&doc.roots);
         }
+        e.inner.browser.bookmarks().map(drop)
     },
 };
 
@@ -683,10 +700,11 @@ impl SyncEngine {
         lock.lock_owned().await
     }
 
-    fn applying(&self, f: impl FnOnce()) {
+    fn applying<R>(&self, f: impl FnOnce() -> R) -> R {
         self.with(|s| s.applying = true);
-        f();
+        let out = f();
         self.with(|s| s.applying = false);
+        out
     }
 
     // MARK: switches
@@ -1061,6 +1079,11 @@ impl SyncEngine {
                     })
                 });
                 self.note(format!("{name}: {}", e.message));
+                if e.code == NO_ANSWER
+                    && let Some(domain) = Domain::parse(name)
+                {
+                    self.retry(domain);
+                }
                 false
             }
         };
@@ -1072,6 +1095,22 @@ impl SyncEngine {
             self.settle();
         }
         ok
+    }
+
+    /// The browser did not answer: sync this domain again in a while (once,
+    /// however many reads failed), or its changes would wait for the next one.
+    fn retry(&self, domain: Domain) {
+        if !self.with(|s| s.retrying.insert(domain)) {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(RETRY).await;
+            me.with(|s| s.retrying.remove(&domain));
+            if me.active(domain) {
+                me.sync(domain).await;
+            }
+        });
     }
 
     async fn pull_all(&self) {
@@ -1195,18 +1234,18 @@ impl SyncEngine {
             };
             let upto = me.intents_upto();
             let base = me.base::<T>(name);
-            let local = (ops.build)(&me, base.as_ref()).normalized();
+            let local = (ops.build)(&me, base.as_ref())?.normalized();
             let merged = match &base {
                 Some(b) if local == *b => server.clone(),
                 _ => (ops.merge)(base.as_ref(), &local, &server),
             };
             if merged != local || first {
-                if !(ops.admit)(&me, true, doc.version, base.as_ref(), &merged) {
+                if !(ops.admit)(&me, true, doc.version, base.as_ref(), &merged)? {
                     // Held: nothing applied, the base left as it was, so
                     // the next pull asks again.
                     return Ok(());
                 }
-                me.applying(|| (ops.apply)(&me, &merged, base.as_ref()));
+                me.applying(|| (ops.apply)(&me, &merged, base.as_ref()))?;
             }
             me.set_base(
                 name,
@@ -1238,7 +1277,9 @@ impl SyncEngine {
         let name = domain.as_str();
         let upto = self.intents_upto();
         let base = self.base::<T>(name);
-        let local = (ops.build)(self, base.as_ref()).normalized();
+        let Ok(local) = (ops.build)(self, base.as_ref()).map(Doc::normalized) else {
+            return self.retry(domain);
+        };
         if base.as_ref() == Some(&local) {
             self.unhold(false);
             self.intents_sent(domain, upto);
@@ -1270,7 +1311,7 @@ impl SyncEngine {
                 return Ok(());
             }
             let version = self.base_version(name).unwrap_or(0);
-            if !(ops.admit)(self, false, version, self.base::<T>(name).as_ref(), &doc) {
+            if !(ops.admit)(self, false, version, self.base::<T>(name).as_ref(), &doc)? {
                 return Ok(());
             }
             let payload = encode_doc(&doc).map_err(encode_failure)?;
@@ -1319,13 +1360,13 @@ impl SyncEngine {
                         continue;
                     };
                     let base = self.base::<T>(name);
-                    let local = (ops.build)(self, base.as_ref()).normalized();
+                    let local = (ops.build)(self, base.as_ref())?.normalized();
                     let merged = (ops.merge)(base.as_ref(), &local, &server);
                     if merged != local {
-                        if !(ops.admit)(self, true, current.version, base.as_ref(), &merged) {
+                        if !(ops.admit)(self, true, current.version, base.as_ref(), &merged)? {
                             return Ok(());
                         }
-                        self.applying(|| (ops.apply)(self, &merged, base.as_ref()));
+                        self.applying(|| (ops.apply)(self, &merged, base.as_ref()))?;
                     }
                     self.set_base(
                         name,
@@ -1444,11 +1485,11 @@ impl SyncEngine {
         version: i64,
         base: Option<&SpacesDoc>,
         doc: &SpacesDoc,
-    ) -> bool {
+    ) -> Answer<bool> {
         // Applying: what this device has now, against what it would get.
         // Sending: the server's copy (the base), against what would replace it.
         let before = if incoming {
-            Some(self.build_spaces(base))
+            Some(self.build_spaces(base)?)
         } else {
             base.cloned()
         };
@@ -1478,7 +1519,7 @@ impl SyncEngine {
             self.with(|s| s.held = Some(Held { incoming, loss }));
             self.publish();
         }
-        go
+        Ok(go)
     }
 
     /// The person's answer to [`SyncStatus::held`]: `go` — Sync It, or
@@ -1535,7 +1576,7 @@ impl SyncEngine {
                 ));
             };
             let base = me.base::<SpacesDoc>("spaces");
-            let mine = me.build_spaces(base.as_ref());
+            let mine = me.build_spaces(base.as_ref())?;
             let theirs: HashMap<&str, &KeptTab> = server
                 .tabs
                 .iter()
@@ -1562,7 +1603,7 @@ impl SyncEngine {
             me.pulled(Domain::Spaces);
             me.note(format!("Kept this device's spaces over v{}", doc.version));
             let upto = me.intents_upto();
-            let out = me.outgoing_spaces(Some(&server)).normalized();
+            let out = me.outgoing_spaces(Some(&server))?.normalized();
             if out != server {
                 me.put(Domain::Spaces, out, &SPACES, upto).await?;
             }
@@ -1573,13 +1614,10 @@ impl SyncEngine {
 
     // MARK: spaces, built and applied
 
-    fn live_kept(&self) -> Vec<LiveKept> {
-        self.inner
-            .browser
-            .kept_tabs()
-            .into_iter()
-            .filter(|t| is_web(&t.url).is_some())
-            .collect()
+    fn live_kept(&self) -> Answer<Vec<LiveKept>> {
+        let mut tabs = self.inner.browser.kept_tabs()?;
+        tabs.retain(|t| is_web(&t.url).is_some());
+        Ok(tabs)
     }
 
     /// At launch, before any page has loaded: give every restored kept tab
@@ -1591,17 +1629,17 @@ impl SyncEngine {
     /// later finds every tab still keyed).
     pub fn remember_kept_tabs(&self) {
         if let Some(base) = self.base::<SpacesDoc>(Domain::Spaces.as_str()) {
-            self.build_spaces(Some(&base));
+            let _ = self.build_spaces(Some(&base));
         }
     }
 
     /// The spaces document this device may send: [`Self::build_spaces`],
     /// where the base has an entry, this device's only where an intent says
     /// it changed it here ([`intent::outgoing`]).
-    fn outgoing_spaces(&self, base: Option<&SpacesDoc>) -> SpacesDoc {
-        let local = self.build_spaces(base);
+    fn outgoing_spaces(&self, base: Option<&SpacesDoc>) -> Answer<SpacesDoc> {
+        let local = self.build_spaces(base)?;
         let intents = self.with(|s| s.saved.intents.clone());
-        intent::outgoing(base, local, &intents)
+        Ok(intent::outgoing(base, local, &intents))
     }
 
     /// This device's spaces document. `base` is the last one synced: a tab it
@@ -1609,7 +1647,7 @@ impl SyncEngine {
     /// inside a pinned tab doesn't send a new copy of every space on every
     /// click). Every tab's key is kept on the tab ([`BrowserState::keep_keys`]),
     /// so that holds across launches too.
-    fn build_spaces(&self, base: Option<&SpacesDoc>) -> SpacesDoc {
+    fn build_spaces(&self, base: Option<&SpacesDoc>) -> Answer<SpacesDoc> {
         let no_extra = vec![];
         let base_tabs = base.map(|b| b.tabs.as_slice()).unwrap_or_default();
         let base_extra = base
@@ -1646,7 +1684,7 @@ impl SyncEngine {
         // builds kept one pin a site), never of a real one.
         let mut seen: HashSet<String> = HashSet::new();
         let (list, copies): (Vec<LiveKept>, Vec<LiveKept>) =
-            self.live_kept().into_iter().partition(|t| {
+            self.live_kept()?.into_iter().partition(|t| {
                 !t.pinned
                     || seen.insert(format!("{}{}", if guessed(t) { "?" } else { "" }, place(t)))
             });
@@ -1828,19 +1866,19 @@ impl SyncEngine {
         // Sorted, not in row order: dragging a pin along the row is this
         // device's business.
         sent.sort_by(|a, b| a.key.cmp(&b.key));
-        SpacesDoc {
+        Ok(SpacesDoc {
             v: 1,
-            spaces: self.inner.browser.spaces(),
+            spaces: self.inner.browser.spaces()?,
             tabs: sent,
-            groups: self.inner.browser.groups(),
+            groups: self.inner.browser.groups()?,
             other_pins: merge::other_pins(extra, &[base.and_then(|b| b.other_pins.as_ref())]),
             extra: Default::default(),
-        }
+        })
     }
 
     /// Make this device's spaces the merged document's: spaces added, edited,
     /// ordered, and those gone removed; kept tabs opened (asleep) or closed.
-    fn apply_spaces(&self, doc: &SpacesDoc, base: Option<&SpacesDoc>) {
+    fn apply_spaces(&self, doc: &SpacesDoc, base: Option<&SpacesDoc>) -> Answer<()> {
         // Unfiled Saved copies of one address fold to one (Copper#237); the
         // copies open here close below, as gone from the document.
         let tabs = merge::one_saved_per_address(merge::one_pin_per_site(
@@ -1868,7 +1906,7 @@ impl SyncEngine {
             .map(|s| s.id.to_ascii_uppercase())
             .collect();
         if base.is_none() {
-            for (old, new) in merge::same_named(&browser.spaces(), &doc.spaces) {
+            for (old, new) in merge::same_named(&browser.spaces()?, &doc.spaces) {
                 if !wanted.contains(&new.to_ascii_uppercase()) {
                     continue;
                 }
@@ -1883,7 +1921,7 @@ impl SyncEngine {
                 });
             }
         }
-        let local = self.build_spaces(base);
+        let local = self.build_spaces(base)?;
         let local_extra: HashSet<&str> = local
             .other_pins
             .iter()
@@ -1912,7 +1950,7 @@ impl SyncEngine {
                 .map(|(tab, key)| (key.clone(), tab.clone()))
                 .collect()
         });
-        let live: HashSet<String> = self.live_kept().into_iter().map(|t| t.tab_id).collect();
+        let live: HashSet<String> = self.live_kept()?.into_iter().map(|t| t.tab_id).collect();
         let base_keys: HashSet<&str> = base
             .map(|b| {
                 b.tabs
@@ -1963,7 +2001,7 @@ impl SyncEngine {
             .map(|t| (t.key.as_str(), t.url.as_str()))
             .collect();
         let mut pinned_here: Vec<(String, String)> = self
-            .live_kept()
+            .live_kept()?
             .into_iter()
             .filter(|t| t.pinned)
             .map(|t| {
@@ -2074,7 +2112,7 @@ impl SyncEngine {
                 .map(|t| (t.key.as_str(), t.group.as_deref()))
                 .collect();
             let keys = self.with(|s| s.tab_keys.clone());
-            for item in self.live_kept() {
+            for item in self.live_kept()? {
                 let Some(key) = keys.get(&item.tab_id) else {
                     continue;
                 };
@@ -2096,17 +2134,18 @@ impl SyncEngine {
             let synced: HashSet<String> = base
                 .map(|b| b.spaces.iter().map(|s| s.id.to_ascii_uppercase()).collect())
                 .unwrap_or_default();
-            for space in browser.spaces() {
+            for space in browser.spaces()? {
                 let id = space.id.to_ascii_uppercase();
                 if wanted.contains(&id) || !synced.contains(&id) {
                     continue;
                 }
-                if browser.spaces().len() <= 1 {
+                if browser.spaces()?.len() <= 1 {
                     break;
                 }
                 browser.remove_space(&space.id);
             }
         }
+        browser.spaces().map(drop)
     }
 
     // MARK: open tabs
@@ -2118,21 +2157,21 @@ impl SyncEngine {
             .map(|a| format!("tabs:{}", wire_id(&a.device_id)))
     }
 
-    fn open_tabs_doc(&self) -> TabsDoc {
-        TabsDoc {
+    fn open_tabs_doc(&self) -> Answer<TabsDoc> {
+        Ok(TabsDoc {
             v: 1,
             device: self.inner.client.device_name(),
             updated: UnixTime(now_unix()),
             tabs: self
                 .inner
                 .browser
-                .open_tabs()
+                .open_tabs()?
                 .into_iter()
                 .filter(|t| is_web(&t.url).is_some())
                 .take(500)
                 .collect(),
             extra: Default::default(),
-        }
+        })
     }
 
     async fn push_tabs(&self) {
@@ -2140,7 +2179,9 @@ impl SyncEngine {
             return;
         };
         let _lane = self.lane("tabs").await;
-        let doc = self.open_tabs_doc();
+        let Ok(doc) = self.open_tabs_doc() else {
+            return self.retry(Domain::Tabs);
+        };
         let was = self
             .with(|s| s.saved.docs.get(&domain).cloned())
             .and_then(|b| b.decode::<TabsDoc>().ok());
@@ -2308,10 +2349,11 @@ impl SyncEngine {
 
     // MARK: history
 
-    fn local_visits(&self) -> Vec<Visit> {
-        self.inner
+    fn local_visits(&self) -> Answer<Vec<Visit>> {
+        Ok(self
+            .inner
             .browser
-            .visits()
+            .visits()?
             .into_iter()
             .map(|v| Visit {
                 key: v.key,
@@ -2319,7 +2361,7 @@ impl SyncEngine {
                 title: v.title,
                 at: v.last,
             })
-            .collect()
+            .collect())
     }
 
     /// New places visited here, oldest first, in requests the cloud takes.
@@ -2355,7 +2397,7 @@ impl SyncEngine {
             .unwrap_or(0.0)
             .min(now);
         let forgotten = self.with(|s| s.forgotten.clone());
-        let visits = delete::unforgotten(self.local_visits(), &forgotten);
+        let visits = delete::unforgotten(self.local_visits()?, &forgotten);
         let remote = self.with(|s| s.saved.remote.clone());
         let plan = history::plan(&visits, through, &remote, now, limits);
         if plan.is_empty() {
@@ -2501,7 +2543,7 @@ impl SyncEngine {
             more: Option<bool>,
         }
         let mut known: HashMap<String, (f64, u32, String)> = HashMap::new();
-        for v in self.inner.browser.visits() {
+        for v in self.inner.browser.visits()? {
             known.entry(v.key).or_insert((v.last, v.count, v.title));
         }
         let mut merged = 0;
@@ -2579,6 +2621,8 @@ impl SyncEngine {
                     browser.settle_history();
                 }
             });
+            // Taken here, or the cursor stays before them.
+            self.inner.browser.spaces()?;
             self.with(|s| {
                 for (k, v) in remote_updates {
                     s.saved.remote.insert(k, v);
@@ -2768,7 +2812,7 @@ impl SyncEngine {
     fn settle_push(&self, selector: &Selector, here: Here) {
         let now = now_unix();
         let visits = if here == Here::Kept {
-            self.local_visits()
+            self.local_visits().unwrap_or_default()
         } else {
             vec![]
         };
@@ -2852,6 +2896,7 @@ mod tests {
     // MARK: kept-tab keys across launches
 
     use crate::sync::adapter::{MemoryBrowser, MemoryState};
+    use copper_core::cloud::SyncPrefs;
     use copper_core::session::Space;
     use copper_core::{Paths, Store};
 
@@ -2915,7 +2960,7 @@ mod tests {
 
     fn build(e: &SyncEngine) -> SpacesDoc {
         let b = e.base::<SpacesDoc>("spaces");
-        e.build_spaces(b.as_ref()).normalized()
+        e.build_spaces(b.as_ref()).unwrap().normalized()
     }
 
     fn keys(b: &MemoryBrowser) -> Vec<(String, Option<String>)> {
@@ -2942,7 +2987,7 @@ mod tests {
         // Run 1: a Saved tab is kept at /r and synced.
         let b1 = browser(vec![tab("t1", HOME, KEPT_AT, None, None)]);
         let e1 = launch(dir.path(), &b1);
-        let doc = e1.build_spaces(None).normalized();
+        let doc = e1.build_spaces(None).unwrap().normalized();
         assert_eq!(doc.tabs.len(), 1);
         let key = doc.tabs[0].key.clone();
         assert_eq!(doc.tabs[0].url, KEPT_AT);
@@ -3063,7 +3108,7 @@ mod tests {
             tab("docs", WORK, "https://docs.example.com/", None, None),
         ]);
         let e1 = launch(dir.path(), &b1);
-        let doc = e1.build_spaces(None).normalized();
+        let doc = e1.build_spaces(None).unwrap().normalized();
         synced(&e1, 1, &doc);
         let mail = doc.tabs.iter().find(|t| t.pinned).unwrap().clone();
         // The person browses inside the pin, off to another site, and quits.
@@ -3124,7 +3169,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let b1 = browser(vec![tab("a", HOME, KEPT_AT, None, None)]);
         let e1 = launch(dir.path(), &b1);
-        let doc = e1.build_spaces(None).normalized();
+        let doc = e1.build_spaces(None).unwrap().normalized();
         synced(&e1, 1, &doc);
         let key = doc.tabs[0].key.clone();
         // A key the base no longer has (stale) is not used: the address is.
@@ -3179,7 +3224,7 @@ mod tests {
             pin: None,
             extra: Default::default(),
         });
-        e.apply_spaces(&doc, Some(&before));
+        e.apply_spaces(&doc, Some(&before)).unwrap();
         let opened = b.snapshot().kept;
         assert_eq!(opened.len(), 1);
         assert_eq!(opened[0].url, KEPT_AT);
@@ -3249,7 +3294,7 @@ mod tests {
             ),
         ]);
         doc.tabs.sort_by(|a, b| a.key.cmp(&b.key));
-        e.apply_spaces(&doc, Some(&before));
+        e.apply_spaces(&doc, Some(&before)).unwrap();
         let urls: Vec<String> = b.snapshot().kept.into_iter().map(|t| t.url).collect();
         assert_eq!(urls, vec!["https://mail.test/", "https://news.test/"]);
         // The pin already here keeps its own key.
@@ -3275,7 +3320,7 @@ mod tests {
         let mut doc = built.clone();
         doc.tabs[0].key =
             "00000000-0000-4000-8000-000000000000|pin|mail.test|https://mail.test/".into();
-        e.apply_spaces(&doc, Some(&built));
+        e.apply_spaces(&doc, Some(&built)).unwrap();
         assert_eq!(
             keys(&b),
             vec![("first".into(), Some(doc.tabs[0].key.clone()))]
@@ -3339,7 +3384,7 @@ mod tests {
         // /a browsed on before its first sync: it goes out where it was pinned.
         b.edit(|s| s.kept[1].url = "https://example.org/a/next".into());
         let e = launch(dir.path(), &b);
-        let doc = e.build_spaces(None).normalized();
+        let doc = e.build_spaces(None).unwrap().normalized();
         assert_eq!(
             b.snapshot().kept.len(),
             2,
@@ -3472,12 +3517,12 @@ mod tests {
         old.tabs = base.tabs.clone();
         assert_eq!(old.other_pins, None);
         // Through the merge, and applied as it is (the pull's fast path).
-        let local = e.outgoing_spaces(Some(&base)).normalized();
+        let local = e.outgoing_spaces(Some(&base)).unwrap().normalized();
         let merged = merge::spaces(Some(&base), &local, &old);
         assert_eq!(merged.other_pins, base.other_pins);
         for doc in [&merged, &old] {
             assert_eq!(Loss::between(&local, doc), Loss::default());
-            e.apply_spaces(doc, Some(&base));
+            e.apply_spaces(doc, Some(&base)).unwrap();
             assert_eq!(
                 pinned(&b),
                 vec![A, P],
@@ -3486,7 +3531,7 @@ mod tests {
         }
         // A new build's doc that dropped it does close it.
         let gone = spaces_doc(vec![pin_at(P, None)], Some(vec![]));
-        e.apply_spaces(&gone, Some(&base));
+        e.apply_spaces(&gone, Some(&base)).unwrap();
         assert_eq!(pinned(&b), vec![P]);
     }
 
@@ -3506,14 +3551,14 @@ mod tests {
         let base = spaces_doc(vec![pin_at(z, None)], None);
         synced(&e, 1, &base);
         let doc = spaces_doc(vec![pin_at(z, None)], Some(vec![pin_at(A, None)]));
-        e.apply_spaces(&doc, Some(&base));
+        e.apply_spaces(&doc, Some(&base)).unwrap();
         assert_eq!(pinned(&b), vec![A, z]);
         let carried: BTreeMap<String, Option<String>> = keys(&b).into_iter().collect();
         assert_eq!(carried["z"], Some(pin_at(z, None).key), "/z took /a's key");
         synced(&e, 2, &doc);
         assert_eq!(build(&e), doc);
         // Applied again: nothing opens twice.
-        e.apply_spaces(&doc, Some(&doc));
+        e.apply_spaces(&doc, Some(&doc)).unwrap();
         assert_eq!(pinned(&b), vec![A, z]);
     }
 
@@ -3541,7 +3586,7 @@ mod tests {
         }));
         let e = launch(dir.path(), &b);
         // The first pull: no base.
-        let local = e.outgoing_spaces(None).normalized();
+        let local = e.outgoing_spaces(None).unwrap().normalized();
         let merged = merge::spaces(None, &local, &server);
         let all = |d: &SpacesDoc| -> Vec<(String, String)> {
             let mut v: Vec<(String, String)> = d
@@ -3556,7 +3601,7 @@ mod tests {
         // The account's pin keeps its site in `tabs`; /a is the other.
         assert_eq!(merged.tabs, server.tabs);
         assert_eq!(all(&merged).len(), 2, "{merged:?}");
-        e.apply_spaces(&merged, None);
+        e.apply_spaces(&merged, None).unwrap();
         synced(&e, 1, &server);
         assert_eq!(pinned(&b), vec![A, P], "a pin was lost or copied");
         let carried: BTreeMap<String, Option<String>> = keys(&b).into_iter().collect();
@@ -3566,10 +3611,10 @@ mod tests {
             "/p is not bound to the account's key"
         );
         // What it sends next is what it merged, and that settles.
-        let out = e.outgoing_spaces(Some(&server)).normalized();
+        let out = e.outgoing_spaces(Some(&server)).unwrap().normalized();
         assert_eq!(all(&out), all(&merged));
         synced(&e, 2, &out);
-        assert_eq!(e.outgoing_spaces(Some(&out)).normalized(), out);
+        assert_eq!(e.outgoing_spaces(Some(&out)).unwrap().normalized(), out);
     }
 
     /// Every pinned address in a document, sorted.
@@ -3591,7 +3636,7 @@ mod tests {
         // offline; an older writer then drops `extra` from the base.
         let out = |e: &SyncEngine| {
             let b = e.base::<SpacesDoc>("spaces");
-            e.outgoing_spaces(b.as_ref()).normalized()
+            e.outgoing_spaces(b.as_ref()).unwrap().normalized()
         };
         let legacy = LiveKept {
             home: None,
@@ -3605,7 +3650,7 @@ mod tests {
             ..pin_at(P, None)
         };
         let doc = merge::spaces(None, &out(&e), &spaces_doc(vec![numeric], None));
-        e.apply_spaces(&doc, None);
+        e.apply_spaces(&doc, None).unwrap();
         synced(&e, 1, &doc);
         assert_eq!(out(&e), doc);
         // The base named it: that address is now where it was pinned.
@@ -3621,7 +3666,7 @@ mod tests {
         // document, then save it as the base.
         let mut old = spaces_doc(doc.tabs.clone(), None);
         old.spaces[0].name = "Home renamed by old writer".into();
-        e2.apply_spaces(&old, Some(&doc));
+        e2.apply_spaces(&old, Some(&doc)).unwrap();
         synced(&e2, 2, &old);
         let sent = out(&e2);
         assert_eq!(
@@ -3631,7 +3676,7 @@ mod tests {
         );
         let third = browser(vec![]);
         let td = tempfile::tempdir().unwrap();
-        launch(td.path(), &third).apply_spaces(&sent, None);
+        launch(td.path(), &third).apply_spaces(&sent, None).unwrap();
         assert_eq!(
             pinned(&third),
             vec![A, P],
@@ -3682,7 +3727,11 @@ mod tests {
         }));
         let dir = tempfile::tempdir().unwrap();
         let e = launch(dir.path(), &b);
-        let merged = merge::spaces(None, &e.outgoing_spaces(None).normalized(), &server);
+        let merged = merge::spaces(
+            None,
+            &e.outgoing_spaces(None).unwrap().normalized(),
+            &server,
+        );
         assert_eq!(
             merged.other_pins, server.other_pins,
             "the account's extra was replaced"
@@ -3702,7 +3751,7 @@ mod tests {
         let rd = tempfile::tempdir().unwrap();
         let re = launch(rd.path(), &remote);
         synced(&re, 1, &server);
-        re.apply_spaces(&merged, Some(&server));
+        re.apply_spaces(&merged, Some(&server)).unwrap();
         assert_eq!(remote.snapshot().kept[1].group.as_deref(), Some(folder));
         // And a same-address rekey that drops the folder counts as an unfiling.
         let mut unfiled = server.clone();
@@ -3745,10 +3794,10 @@ mod tests {
         }]);
         synced(&e, 3, &base);
         // Filed in the base; unfiled here, with no intent: the base's filing goes out.
-        let out = e.outgoing_spaces(Some(&base)).normalized();
+        let out = e.outgoing_spaces(Some(&base)).unwrap().normalized();
         assert_eq!(out, base, "a drifted device unfiled the extras");
         // Applying the base files them again here.
-        e.apply_spaces(&base, Some(&base));
+        e.apply_spaces(&base, Some(&base)).unwrap();
         assert!(
             b.snapshot()
                 .kept
@@ -3801,7 +3850,7 @@ mod tests {
             pin: None,
             extra: Default::default(),
         });
-        e.apply_spaces(&doc, Some(&before));
+        e.apply_spaces(&doc, Some(&before)).unwrap();
         let got = b.snapshot();
         assert_eq!(got.groups.as_ref().map(Vec::len), Some(2));
         assert_eq!(got.kept[0].group.as_deref(), Some(apps));
@@ -3850,15 +3899,15 @@ mod tests {
         }]);
         synced(&e, 7, &filed);
         // Out: every folder and filing stays the base's.
-        let out = e.outgoing_spaces(Some(&filed)).normalized();
+        let out = e.outgoing_spaces(Some(&filed)).unwrap().normalized();
         assert_eq!(out, filed);
         let merged = merge::spaces(Some(&filed), &out, &filed);
         assert_eq!(merged, filed);
-        assert!(e.admit_spaces(false, 7, Some(&filed), &merged));
+        assert!(e.admit_spaces(false, 7, Some(&filed), &merged).unwrap());
         assert!(e.status().held.is_none());
         // In (the first pull of the run applies the server's copy): filed again here.
-        assert!(e.admit_spaces(true, 7, Some(&filed), &filed));
-        e.apply_spaces(&filed, Some(&filed));
+        assert!(e.admit_spaces(true, 7, Some(&filed), &filed).unwrap());
+        e.apply_spaces(&filed, Some(&filed)).unwrap();
         let now = b.snapshot();
         assert!(now.kept.iter().all(|t| t.group.as_deref() == Some(apps)));
         assert_eq!(now.groups.map(|g| g.len()), Some(1));
@@ -3898,15 +3947,15 @@ mod tests {
         let ids = vec![apps.to_string()];
         e.local_edit(&before, &b.snapshot().kept, &ids, &ids);
         let e = launch(dir.path(), &b);
-        let out = e.outgoing_spaces(Some(&filed)).normalized();
+        let out = e.outgoing_spaces(Some(&filed)).unwrap().normalized();
         assert_eq!(out.tabs.iter().filter(|t| t.group.is_none()).count(), 1);
-        assert!(e.admit_spaces(false, 3, Some(&filed), &out));
+        assert!(e.admit_spaces(false, 3, Some(&filed), &out).unwrap());
         // Eleven more: held, and the status says so.
         let before = b.snapshot().kept;
         b.edit(|s| s.kept.iter_mut().for_each(|t| t.group = None));
         e.local_edit(&before, &b.snapshot().kept, &ids, &ids);
-        let out = e.outgoing_spaces(Some(&filed)).normalized();
-        assert!(!e.admit_spaces(false, 3, Some(&filed), &out));
+        let out = e.outgoing_spaces(Some(&filed)).unwrap().normalized();
+        assert!(!e.admit_spaces(false, 3, Some(&filed), &out).unwrap());
         let held = e.status().held.expect("held");
         assert!(!held.incoming);
         assert_eq!(held.loss.unfiled, 12);
@@ -3916,12 +3965,12 @@ mod tests {
         );
         // A bulk change the person confirmed goes through.
         e.confirmed();
-        assert!(e.admit_spaces(false, 3, Some(&filed), &out));
+        assert!(e.admit_spaces(false, 3, Some(&filed), &out).unwrap());
         assert!(e.status().held.is_none());
         // Another device unfiling all twelve here: held too.
         let b2 = browser(kept);
         let e2 = launch(tempfile::tempdir().unwrap().path(), &b2);
-        assert!(!e2.admit_spaces(true, 4, Some(&filed), &out));
+        assert!(!e2.admit_spaces(true, 4, Some(&filed), &out).unwrap());
         let held = e2.status().held.expect("held");
         assert!(held.incoming);
         assert_eq!(held.title(), "Another device unfiled 12 tabs");
@@ -3932,7 +3981,8 @@ mod tests {
 
     /// A pretend instance on loopback: every request is noted as
     /// `METHOD path`; while `down`, each is answered 503. Up, the docs list
-    /// says bookmarks are at v3 and a PUT is taken as v4; the rest is 404.
+    /// says bookmarks are at v3 and a PUT is taken as v4; asked for them, it
+    /// has v5, with X and Y; the rest is 404.
     async fn pretend_instance(
         down: Arc<std::sync::atomic::AtomicBool>,
         seen: Arc<Mutex<Vec<String>>>,
@@ -3983,6 +4033,13 @@ mod tests {
                     let line: Vec<&str> = head.lines().next().unwrap_or("").split(' ').collect();
                     let ask = format!("{} {}", line[0], line.get(1).unwrap_or(&""));
                     seen.lock().unwrap().push(ask.clone());
+                    let newer = BookmarksDoc {
+                        v: 1,
+                        roots: vec![mark("X"), mark("Y")],
+                        extra: Default::default(),
+                    };
+                    let newer = encode_base64(&encode_doc(&newer).unwrap());
+                    let newer = json!({"version": 5, "payload": newer}).to_string();
                     let (status, body) = if down.load(std::sync::atomic::Ordering::SeqCst) {
                         (
                             "503 Service Unavailable",
@@ -3992,6 +4049,8 @@ mod tests {
                         ("200 OK", r#"[{"domain":"bookmarks","version":3}]"#)
                     } else if ask == "PUT /v1/sync/docs/bookmarks" {
                         ("200 OK", r#"{"version":4}"#)
+                    } else if ask == "GET /v1/sync/docs/bookmarks" {
+                        ("200 OK", newer.as_str())
                     } else {
                         ("404 Not Found", r#"{"error":"not_found","message":"none"}"#)
                     };
@@ -4006,15 +4065,19 @@ mod tests {
         port
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_bookmark_made_while_offline_goes_up_on_reconnect() {
-        use copper_core::bookmarks::Bookmark;
-        use copper_core::cloud::{BookmarksDoc, CloudAccount, CloudFile, CloudLink, SyncPrefs};
-        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = Arc::new(Mutex::new(vec![]));
-        let port = pretend_instance(down.clone(), seen.clone()).await;
-        let dir = tempfile::tempdir().unwrap();
-        store(dir.path())
+    fn mark(name: &str) -> Bookmark {
+        Bookmark {
+            id: name.into(),
+            title: name.into(),
+            url: Some(format!("https://{name}.test/")),
+            ..Default::default()
+        }
+    }
+
+    /// Signed in to the instance on `port`, syncing what `sync` says.
+    fn sign_in(dir: &std::path::Path, port: u16, sync: SyncPrefs) {
+        use copper_core::cloud::{CloudAccount, CloudFile, CloudLink};
+        store(dir)
             .save(&CloudFile {
                 device_id: HOME.into(),
                 device_name: "Test".into(),
@@ -4029,15 +4092,28 @@ mod tests {
                     ..Default::default()
                 }),
                 token: Some("test-token".into()),
-                sync: SyncPrefs {
-                    bookmarks: true,
-                    history: true,
-                    on: true,
-                    ..Default::default()
-                },
+                sync,
                 ..Default::default()
             })
             .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bookmark_made_while_offline_goes_up_on_reconnect() {
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::new(Mutex::new(vec![]));
+        let port = pretend_instance(down.clone(), seen.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        sign_in(
+            dir.path(),
+            port,
+            SyncPrefs {
+                bookmarks: true,
+                history: true,
+                on: true,
+                ..Default::default()
+            },
+        );
         let b = browser(vec![]);
         let e = launch(dir.path(), &b);
         assert!(e.active(Domain::Bookmarks));
@@ -4081,5 +4157,67 @@ mod tests {
             !asks.iter().any(|a| a == "POST /v1/sync/history"),
             "a reconnect must not push history in its backoff: {asks:?}"
         );
+    }
+
+    // MARK: a browser that does not answer
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_frozen_window_publishes_no_empty_bookmarks_and_syncs_once_it_answers() {
+        let seen = Arc::new(Mutex::new(vec![]));
+        let port = pretend_instance(Default::default(), seen.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let sync = SyncPrefs {
+            bookmarks: true,
+            on: true,
+            ..Default::default()
+        };
+        sign_in(dir.path(), port, sync);
+        let b = browser(vec![]);
+        b.edit(|s| s.bookmarks = vec![mark("X")]);
+        let e = launch(dir.path(), &b);
+        let had = BookmarksDoc {
+            v: 1,
+            roots: vec![mark("X")],
+            extra: Default::default(),
+        };
+        e.set_base("bookmarks", Some(SyncBase::from_doc(3, &had).unwrap()));
+        // Frozen from the start, and between reading the bookmarks and
+        // replacing them.
+        for answers in [0, 1] {
+            b.edit(|s| s.answers = Some(answers));
+            e.push(Domain::Bookmarks).await;
+            b.edit(|s| s.answers = Some(answers));
+            e.pull(Domain::Bookmarks).await;
+            assert_eq!(b.snapshot().bookmarks, vec![mark("X")]);
+            assert_eq!(e.base_version("bookmarks"), Some(3), "not taken here");
+        }
+        let asks = seen.lock().unwrap().clone();
+        assert!(!asks.iter().any(|a| a.starts_with("PUT")), "{asks:?}");
+        // It answers again: what was missed comes, with nothing else changing.
+        b.edit(|s| s.answers = None);
+        for _ in 0..200 {
+            if b.snapshot().bookmarks.len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(b.snapshot().bookmarks, vec![mark("X"), mark("Y")]);
+        assert_eq!(e.base_version("bookmarks"), Some(5));
+    }
+
+    #[test]
+    fn a_spaces_document_is_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![tab("a", HOME, KEPT_AT, None, None)]);
+        b.edit(|s| s.groups = Some(vec![]));
+        let e = launch(dir.path(), &b);
+        let whole = e.build_spaces(None).unwrap();
+        let reads = (0..10)
+            .find(|n| {
+                b.edit(|s| s.answers = Some(*n));
+                e.build_spaces(None).map(|d| assert_eq!(d, whole)).is_ok()
+            })
+            .unwrap();
+        assert_eq!(reads, 3, "the kept tabs, the spaces and the folders");
     }
 }

@@ -9,6 +9,13 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **A frozen window no longer empties your bookmarks everywhere.** When
+  Copper's window didn't answer for 30 seconds during a Copper Cloud sync,
+  the sync read it as no bookmarks (or spaces, settings, open tabs) and sent
+  that to your other devices. It now sends nothing and tries again.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.
