@@ -60,7 +60,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -299,9 +299,6 @@ struct EState {
     /// The server's spaces come first: at launch, on reconnect, after a reset.
     fresh: bool,
     held: Option<Held>,
-    /// A held publish may go until then (Sync It, or a bulk change the
-    /// person already confirmed).
-    pass_out: Option<Instant>,
     /// The held apply may go, once (Accept).
     pass_in: bool,
 }
@@ -1545,9 +1542,11 @@ impl SyncEngine {
     }
 
     /// The person just confirmed a bulk change to kept tabs here (deleting
-    /// a space with its tabs, say): its publish is not held.
+    /// a space with its tabs, say), about to be made: its publish is not held,
+    /// however often it takes, until the server has it.
     pub fn confirmed(&self) {
-        self.with(|s| s.pass_out = Some(Instant::now() + Duration::from_secs(60)));
+        self.with(|s| s.saved.intents.confirmed = Some(s.saved.intents.seq + 1));
+        self.save_state();
     }
 
     /// The brake on spaces, both ways, and the log line for every publish
@@ -1578,7 +1577,7 @@ impl SyncEngine {
                 if incoming {
                     std::mem::take(&mut s.pass_in)
                 } else {
-                    s.pass_out.take().is_some_and(|t| t > Instant::now())
+                    s.saved.intents.confirmed.is_some()
                 }
             });
         self.note(format!(
@@ -1606,7 +1605,7 @@ impl SyncEngine {
         self.publish();
         match (held.incoming, go) {
             (false, true) => {
-                self.with(|s| s.pass_out = Some(Instant::now() + Duration::from_secs(60)));
+                self.with(|s| s.saved.intents.confirmed = Some(s.saved.intents.seq));
                 self.push(Domain::Spaces).await;
             }
             (false, false) => {
@@ -4511,5 +4510,40 @@ mod tests {
         });
         let left = pins(&e.outgoing_spaces(Some(&server)).unwrap());
         assert_eq!(left, under_work(&[DOCS, "https://docs.test/b"]));
+    }
+
+    // MARK: a change the person confirmed
+
+    #[test]
+    fn a_confirmed_deletion_is_not_asked_about_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let eleven = (0..11).map(|i| {
+            let url = format!("https://s{i}.test/");
+            tab(&format!("s{i}"), HOME, &url, None, None)
+        });
+        let b = browser(eleven.collect());
+        let e = launch(dir.path(), &b);
+        let full = e.build_spaces(None).unwrap().normalized();
+        synced(&e, 1, &full);
+        let kept = b.snapshot().kept;
+        // Confirmed, then deleted; an answer to an older push comes between.
+        e.confirmed();
+        e.intents_sent(Domain::Spaces, e.intents_upto());
+        b.remove_space(HOME);
+        e.local_edit(&kept, &b.snapshot().kept, &[], &[]);
+        let gone = SpacesDoc {
+            tabs: vec![],
+            ..full.clone()
+        };
+        // The server answers 409, so it goes a second time, then offline and
+        // Copper quits before a third.
+        assert!(e.admit_spaces(false, 1, Some(&full), &gone).unwrap());
+        assert!(e.admit_spaces(false, 2, Some(&full), &gone).unwrap());
+        drop(e);
+        let e = launch(dir.path(), &b);
+        assert!(e.admit_spaces(false, 3, Some(&full), &gone).unwrap());
+        // Taken: the next such change is asked about.
+        e.intents_sent(Domain::Spaces, e.intents_upto());
+        assert!(!e.admit_spaces(false, 4, Some(&full), &gone).unwrap());
     }
 }
