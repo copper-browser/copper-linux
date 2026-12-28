@@ -165,6 +165,7 @@ fn is_restorable_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.starts_with("http://")
         || lower.starts_with("https://")
+        || lower.starts_with("file://")
         || lower.starts_with("copper://canvas")
 }
 
@@ -1835,6 +1836,34 @@ mod tests {
         let again: Vec<Space> = b.spaces().take(2).cloned().collect();
         assert!(!b.adopt_spaces(&again), "nothing new: no change");
         assert!(b.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_local_file_is_kept_pinned_saved_or_not_and_reopens() {
+        let mut b = Browser::new();
+        let pin = b.open_tab("file:///home/me/pinned.html", opts(false));
+        assert!(b.pin(&pin, None));
+        saved_tab(&mut b, "file:///home/me/saved.html");
+        let today = b.open_tab("file:///home/me/today.html", opts(true));
+        let back = Browser::from_session(&b.to_session());
+        let mut urls: Vec<&str> = back.all_tabs().map(|t| t.url.as_str()).collect();
+        urls.sort_unstable();
+        assert_eq!(
+            urls,
+            [
+                "file:///home/me/pinned.html",
+                "file:///home/me/saved.html",
+                "file:///home/me/today.html"
+            ]
+        );
+        assert_eq!(back.pins().len(), 1);
+        b.close_tab(&today, true);
+        let again = b.reopen_closed().unwrap();
+        assert_eq!(b.tab(&again).unwrap().url, "file:///home/me/today.html");
+        // What only lives in the page is still not kept.
+        b.open_tab("data:text/html,x", opts(false));
+        b.open_tab("about:blank", opts(false));
+        assert_eq!(b.to_session().tab_count(), 3);
     }
 
     #[test]
