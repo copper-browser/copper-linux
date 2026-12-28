@@ -76,9 +76,15 @@ drive it through the same MCP tools.
 
 ## What it doesn't do
 
-- No telemetry, no analytics, no crash reports sent anywhere. The only things
-  that leave the computer are the pages you ask for, their icons, and a check
-  every quarter hour for a newer version.
+- No analytics and no crash reports. What leaves the computer is the pages
+  you ask for, their icons, a check every quarter hour for a newer version,
+  and one anonymous ping a day.
+- The ping says Copper's version, the system, the processor, and whether it is
+  the first one ever, this week or this month. No ID, no addresses. Turn it
+  off in Settings › Privacy.
+- If you link a Copper Cloud whose operator set a telemetry address, agent
+  runs report how they went there: the site, the last step and what failed.
+  `"agentTelemetryEnabled": false` in `intelligence.json` turns it off.
 - No sync, no account, no cloud, unless you link a Copper Cloud instance
   yourself.
 
