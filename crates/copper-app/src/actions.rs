@@ -371,10 +371,7 @@ pub fn register_core(shell: &Shell) {
         &["<Control>comma"],
         crate::window::settings::present,
     );
-    register_action(shell, "quit", &["<Control>q"], |s| {
-        s.shutdown();
-        s.app().quit();
-    });
+    register_action(shell, "quit", &["<Control>q"], crate::app::quit);
     let look = gio::SimpleAction::new_stateful(
         "look",
         Some(glib::VariantTy::STRING),

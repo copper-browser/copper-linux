@@ -13,9 +13,10 @@ use crate::control;
 use crate::options::Options;
 use crate::shell::GtkShell;
 use crate::shell::{OpenTab, Shell};
+use copper_shell_core::{Question, ShellView};
 use gtk4::prelude::*;
 use libadwaita as adw;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
@@ -24,6 +25,8 @@ thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
     /// The wake signal the morning page listens for ([`morning_page`]).
     static WAKE: RefCell<Option<gio::SignalSubscription>> = const { RefCell::new(None) };
+    /// The question before quitting is on screen ([`asks_to_quit`]).
+    static ASKING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The process exit code a scripted run sets.
@@ -189,6 +192,48 @@ fn morning_page(shell: &Shell) {
         );
         WAKE.with(|w| w.replace(Some(woke)));
     });
+}
+
+/// Quit (Ctrl+Q), once [`asks_to_quit`] has nothing to ask.
+pub fn quit(shell: &Shell) {
+    if !asks_to_quit(shell) {
+        shell.shutdown();
+        shell.app().quit();
+    }
+}
+
+/// While something downloads, quitting asks first: WebKit deletes the part
+/// that arrived and nothing remembers the address. True when it asked (or
+/// is still asking); saying yes quits. Signals ([`quit_on_signals`]) never
+/// ask, so a logout is not held up.
+pub fn asks_to_quit(shell: &Shell) -> bool {
+    if ASKING.get() {
+        return true;
+    }
+    let title = match shell.downloads().model(shell).active_count() {
+        0 => return false,
+        1 => "Quit while a download is running?".to_owned(),
+        n => format!("Quit while {n} downloads are running?"),
+    };
+    ASKING.set(true);
+    let weak = shell.downgrade();
+    shell.view().ask(
+        shell,
+        Question {
+            title,
+            detail: Some("What has arrived so far is deleted.".into()),
+            deny: "Keep Downloading".into(),
+            allow: "Quit".into(),
+        },
+        Box::new(move |leave| {
+            ASKING.set(false);
+            if leave && let Some(s) = weak.upgrade() {
+                s.shutdown();
+                s.app().quit();
+            }
+        }),
+    );
+    true
 }
 
 // GLib's Unix signal source (glib-rs 0.22 moved its wrapper to the

@@ -8,6 +8,8 @@ release dates.
 ### Changed
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
+- **Quitting asks first while something downloads.** Ctrl+Q or closing the
+  window used to drop the download without a word, with nothing left to retry.
 - The README says what Copper sends: the anonymous daily ping (Settings ›
   Privacy turns it off) and agent telemetry, which it left out.
 
