@@ -171,24 +171,29 @@ pub fn outgoing(
         .filter(|t| t.pinned)
         .map(|t| t.url.clone())
         .collect();
-    let back = |list: &[KeptTab]| -> Vec<KeptTab> {
+    let filed = merge::pins_filed(base, &local.spaces);
+    let back = |list: &[KeptTab], filed: &[KeptTab]| -> Vec<KeptTab> {
         list.iter()
-            .filter(|was| {
+            .zip(filed)
+            .filter(|(was, _)| {
                 !mine.contains(&was.key)
                     && !intents.removed.contains_key(&was.key)
-                    // A space deleted here takes its tabs with it.
-                    && (spaces.is_empty() || spaces.contains(&was.space.to_ascii_uppercase()))
+                    // A space deleted here takes its tabs with it, not the pins.
+                    && (was.pinned
+                        || spaces.is_empty()
+                        || spaces.contains(&was.space.to_ascii_uppercase()))
                     && !(was.pinned && pinned.contains(&was.url))
             })
-            .cloned()
+            .map(|(_, filed)| filed.clone())
             .collect()
     };
-    let (back_tabs, back_extra) = (back(&base.tabs), back(base_extra));
+    let back_tabs = back(&base.tabs, &filed.tabs);
+    let back_extra = back(base_extra, filed.other_pins.as_ref().unwrap_or(&no_extra));
     local.tabs.extend(back_tabs);
     // One pin per site in `tabs`, the base's keeping its site; the others,
     // missing here or not, are the site's other pins.
     let all = std::mem::take(&mut local.tabs);
-    let prefer: HashSet<String> = base
+    let prefer: HashSet<String> = filed
         .tabs
         .iter()
         .filter(|t| t.pinned)

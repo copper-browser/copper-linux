@@ -24,6 +24,9 @@ release dates.
   Linux erased the ones Linux doesn't know (the see-through window, the
   right-click actions) for your Macs. They now stay, and so does anything a
   newer Copper adds to spaces, kept tabs and folders.
+- **Pins outlive the space they were filed under on Copper Cloud.** If that
+  space was no longer in the synced document, a merge dropped its pins on
+  every device. They are now filed under the first space.
 
 ## 0.8.2 — 2026-12-16
 
