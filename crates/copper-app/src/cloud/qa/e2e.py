@@ -221,6 +221,7 @@ def run(a, b):
     link_and_pair(a, b)
     if not ONLY_CANVAS:
         browser_sync(a, b)
+        edits_beside_a_remote_change(a, b)
         kept_across_relaunch(a, b)
     canvas(a, b)
 
@@ -339,6 +340,17 @@ def browser_sync(a, b):
     t = r.get("text") or ""
     check('"deleted"' in t and '"what"' in t, "cloud_history_delete answers {deleted, …, what}")
 
+
+
+def edits_beside_a_remote_change(a, b):
+    # ---- A bookmark added on B a moment before A's change reaches it (inside
+    # B's one-second look for local edits) goes up at once, not with B's next edit.
+    for n in range(3):
+        a("visit", url=f"{WWW}/ahist{n}.html", title="Visited on A")
+        b("bookmark-add", url=f"{WWW}/bbm{n}.html", title="Bookmarked on B")
+        a("sync-now")
+        b.wait("history", f"{WWW}/ahist{n}.html", 10)
+        a.wait("bookmark", f"{WWW}/bbm{n}.html", 10)
 
 
 def kept_across_relaunch(a, b):

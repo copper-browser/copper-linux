@@ -50,6 +50,7 @@ const CHECKS: &[&str] = &[
     "input",
     "new-window",
     "popup-handler",
+    "app-link",
     "download",
     "download-cancel",
     "hard-reload",
@@ -282,6 +283,7 @@ fn run_check<'a>(ctx: &'a mut Ctx, name: &str) -> Pin<Box<dyn Future<Output = Re
         "input" => Box::pin(check_input(ctx)),
         "new-window" => Box::pin(check_new_window(ctx)),
         "popup-handler" => Box::pin(check_popup_handler(ctx)),
+        "app-link" => Box::pin(check_app_link(ctx)),
         "download" => Box::pin(check_download(ctx)),
         "download-cancel" => Box::pin(check_download_cancel(ctx)),
         "hard-reload" => Box::pin(check_hard_reload(ctx)),
@@ -1024,6 +1026,41 @@ async fn check_new_window(ctx: &mut Ctx) -> Res {
         || format!("{req:?}"),
     )?;
     Ok(format!("{req:?}"))
+}
+
+/// A link for another app leaves the page alone: said once when it was
+/// clicked, dropped when a script went there by itself.
+async fn check_app_link(ctx: &mut Ctx) -> Res {
+    let url = ctx.srv.url("/page2");
+    let tab = &mut ctx.a;
+    tab.drain();
+    tab.page.load_html(
+        "<a href='mailto:a@b.test' style='position:fixed;left:0;top:0;width:200px;height:100px'>\
+         write</a><script>addEventListener('load', () => setTimeout(() => {\
+         location.href = 'other-test-app:auto'; window.open('other-test-app:auto'); }))</script>",
+        Some(&url),
+    );
+    tab.finished().await?;
+    sleep(400).await;
+    tab.input(InputEvent::click(50.0, 50.0)).await?;
+    let mut others = Vec::new();
+    let link = tab
+        .wait(|e| match e {
+            PageEvent::AppLink(u) => Some(u.clone()),
+            PageEvent::NewWindow(_) | PageEvent::Load(LoadState::Started { .. }) => {
+                others.push(format!("{e:?}"));
+                None
+            }
+            _ => None,
+        })
+        .await?;
+    sleep(200).await;
+    let now = tab.page.url();
+    ensure(
+        link == "mailto:a@b.test" && others.is_empty() && now.as_deref() == Some(url.as_str()),
+        || format!("link {link}, page {now:?}, also {others:?}"),
+    )?;
+    Ok(format!("{link} said, still on {url}"))
 }
 
 async fn check_popup_handler(ctx: &mut Ctx) -> Res {

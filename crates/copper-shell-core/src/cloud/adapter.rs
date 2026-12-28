@@ -10,7 +10,7 @@
 use crate::Platform;
 use crate::main_loop::MainLoop;
 use crate::shell::Shell;
-use copper_cloud::sync::{BrowserState, LiveKept, LocalVisit};
+use copper_cloud::sync::{Answer, BrowserState, LiveKept, LocalVisit, NoAnswer};
 use copper_core::bookmarks::Bookmark;
 use copper_core::browser::{OpenOptions, PINNED_AT};
 use copper_core::cloud::{CloudFolder, OpenTab};
@@ -221,12 +221,12 @@ pub fn cloud_settings<P: Platform>(shell: &Shell<P>) -> BTreeMap<String, String>
 }
 
 impl<P: Platform> BrowserState for AppBrowser<P> {
-    fn spaces(&self) -> Vec<Space> {
-        on_main::<P, _, _>(|s| s.browser().spaces().cloned().collect()).unwrap_or_default()
+    fn spaces(&self) -> Answer<Vec<Space>> {
+        on_main::<P, _, _>(|s| s.browser().spaces().cloned().collect()).ok_or(NoAnswer)
     }
 
-    fn kept_tabs(&self) -> Vec<LiveKept> {
-        on_main::<P, _, _>(kept::<P>).unwrap_or_default()
+    fn kept_tabs(&self) -> Answer<Vec<LiveKept>> {
+        on_main::<P, _, _>(kept::<P>).ok_or(NoAnswer)
     }
 
     fn adopt_spaces(&self, spaces: &[Space]) {
@@ -298,8 +298,8 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
         });
     }
 
-    fn groups(&self) -> Option<Vec<CloudFolder>> {
-        on_main::<P, _, _>(|s| crate::agents::groups::folders(s))
+    fn groups(&self) -> Answer<Option<Vec<CloudFolder>>> {
+        on_main::<P, _, _>(|s| Some(crate::agents::groups::folders(s))).ok_or(NoAnswer)
     }
 
     fn adopt_groups(&self, folders: &[CloudFolder], removed: &[String]) {
@@ -328,8 +328,8 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
         });
     }
 
-    fn settings(&self) -> BTreeMap<String, String> {
-        on_main::<P, _, _>(cloud_settings::<P>).unwrap_or_default()
+    fn settings(&self) -> Answer<BTreeMap<String, String>> {
+        on_main::<P, _, _>(cloud_settings::<P>).ok_or(NoAnswer)
     }
 
     fn apply_settings(&self, values: &BTreeMap<String, String>) {
@@ -352,8 +352,8 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
         });
     }
 
-    fn bookmarks(&self) -> Vec<Bookmark> {
-        on_main::<P, _, _>(|s| s.bookmarks().roots().to_vec()).unwrap_or_default()
+    fn bookmarks(&self) -> Answer<Vec<Bookmark>> {
+        on_main::<P, _, _>(|s| s.bookmarks().roots().to_vec()).ok_or(NoAnswer)
     }
 
     fn replace_bookmarks(&self, roots: &[Bookmark]) {
@@ -365,11 +365,11 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
         });
     }
 
-    fn open_tabs(&self) -> Vec<OpenTab> {
-        on_main::<P, _, _>(open_tabs::<P>).unwrap_or_default()
+    fn open_tabs(&self) -> Answer<Vec<OpenTab>> {
+        on_main::<P, _, _>(open_tabs::<P>).ok_or(NoAnswer)
     }
 
-    fn visits(&self) -> Vec<LocalVisit> {
+    fn visits(&self) -> Answer<Vec<LocalVisit>> {
         on_main::<P, _, _>(|s| {
             // Copper Cloud is sent Shared's places only; a profile's stay
             // on this computer (Mac copper-browser/Copper#225).
@@ -384,7 +384,7 @@ impl<P: Platform> BrowserState for AppBrowser<P> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .ok_or(NoAnswer)
     }
 
     fn take_visit(&self, url: &str, title: &str, count: u32, last: f64) {

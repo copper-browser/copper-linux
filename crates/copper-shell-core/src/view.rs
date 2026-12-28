@@ -167,6 +167,9 @@ pub trait ShellView<P: Platform>: 'static {
     fn open_settings(&self, shell: &Shell<P>, page: &str);
     /// Make the window `width` × `height` logical pixels (`browser_resize`).
     fn resize_window(&self, width: i32, height: i32);
+    /// Hand `url` to the app the system opens it with (after a yes to
+    /// [`copper_engine::PageEvent::AppLink`]'s question).
+    fn open_outside(&self, _url: &str) {}
 
     // -- icons ---------------------------------------------------------------
     /// A favicon from its PNG bytes; `None` when it does not decode.

@@ -292,6 +292,22 @@ impl ShellView<Gtk> for GtkView {
         self.window.set_default_size(width, height);
     }
 
+    fn open_outside(&self, url: &str) {
+        let toasts = self.ui.get().map(|ui| ui.toasts.downgrade());
+        gtk::UriLauncher::new(url).launch(
+            Some(&self.window),
+            gio::Cancellable::NONE,
+            move |opened| {
+                if let Err(e) = opened {
+                    tracing::warn!(error = %e, "open a link in another app");
+                    if let Some(t) = toasts.and_then(|t| t.upgrade()) {
+                        t.add_toast(adw::Toast::new("No app here opens that link"));
+                    }
+                }
+            },
+        );
+    }
+
     fn decode_icon(&self, png: &[u8]) -> Option<gdk::Texture> {
         gdk::Texture::from_bytes(&glib::Bytes::from(png)).ok()
     }

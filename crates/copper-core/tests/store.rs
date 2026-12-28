@@ -124,6 +124,21 @@ fn missing_primary_reads_bak() {
 }
 
 #[test]
+fn what_was_cleared_is_not_left_in_the_backup() {
+    let (dir, store) = store();
+    store.save(&marks("one")).unwrap();
+    store.save(&marks("two")).unwrap();
+    store.save_forgetting(&Vec::<Bookmark>::new()).unwrap();
+    let left: Vec<String> = std::fs::read_dir(dir.path().join("data"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(left, ["[]"]);
+    // Nothing kept yet: nothing to remove.
+    store.save_forgetting(&Vec::<Bookmark>::new()).unwrap();
+}
+
+#[test]
 fn no_temporaries_left_and_secrets_are_0600() {
     let (_d, store) = store();
     let mut agent = copper_core::agent::AgentFile::default();
