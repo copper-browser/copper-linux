@@ -8,6 +8,7 @@
 //! answer. Everything is in `copper_core` types so the same adapter can back
 //! the GTK app, the MCP server and tests ([`MemoryBrowser`]).
 
+use crate::error::Failure;
 use copper_core::bookmarks::Bookmark;
 use copper_core::cloud::{CloudFolder, OpenTab};
 use copper_core::session::Space;
@@ -53,15 +54,34 @@ pub struct LocalVisit {
     pub last: f64,
 }
 
-/// The browser, as the sync engine sees it.
+/// The browser did not answer: its window is frozen, or closing. Nothing is
+/// known then, which is not the same as nothing being there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer;
+
+/// What a read of the browser gives.
+pub type Answer<T> = Result<T, NoAnswer>;
+
+/// [`Failure::code`] of a [`NoAnswer`].
+pub(crate) const NO_ANSWER: &str = "no_answer";
+
+impl From<NoAnswer> for Failure {
+    fn from(_: NoAnswer) -> Self {
+        Failure::new(0, NO_ANSWER, "Copper's window isn't answering — will retry")
+    }
+}
+
+/// The browser, as the sync engine sees it. Writes run in the order they
+/// were asked for, before any later read is answered: a read answered after
+/// a write means the write was made.
 pub trait BrowserState: Send + Sync {
     // spaces
 
     /// Every space, in the column's order.
-    fn spaces(&self) -> Vec<Space>;
+    fn spaces(&self) -> Answer<Vec<Space>>;
     /// The pinned and Saved `http(s)` tabs of every space, in row order (not
     /// private, not blank, not the agent's own tabs).
-    fn kept_tabs(&self) -> Vec<LiveKept>;
+    fn kept_tabs(&self) -> Answer<Vec<LiveKept>>;
     /// Make the spaces these: added, edited, ordered (Mac:
     /// `Spaces.cloudAdopt`). Spaces not listed are not removed here.
     fn adopt_spaces(&self, spaces: &[Space]);
@@ -86,8 +106,8 @@ pub trait BrowserState: Send + Sync {
     fn keep_homes(&self, homes: &[(String, String)]);
     /// The folders kept tabs are filed in, in order (`groups.json`); `None`
     /// for a browser that keeps none, which then sends no `groups`.
-    fn groups(&self) -> Option<Vec<CloudFolder>> {
-        None
+    fn groups(&self) -> Answer<Option<Vec<CloudFolder>>> {
+        Ok(None)
     }
     /// Make the folders these: added or edited by id, `removed` ones (sent
     /// before, gone from the document) taken away — their tabs stay,
@@ -99,14 +119,14 @@ pub trait BrowserState: Send + Sync {
     // settings
 
     /// The cloud settings values (`copper_core::settings::Settings::cloud_values`).
-    fn settings(&self) -> BTreeMap<String, String>;
+    fn settings(&self) -> Answer<BTreeMap<String, String>>;
     /// Apply filtered cloud settings values.
     fn apply_settings(&self, values: &BTreeMap<String, String>);
 
     // bookmarks
 
     /// The whole bookmarks tree.
-    fn bookmarks(&self) -> Vec<Bookmark>;
+    fn bookmarks(&self) -> Answer<Vec<Bookmark>>;
     /// Replace the whole tree, ids kept, in one write.
     fn replace_bookmarks(&self, roots: &[Bookmark]);
 
@@ -114,12 +134,12 @@ pub trait BrowserState: Send + Sync {
 
     /// Every window's ordinary tabs and the parked rows' — not pins, not
     /// private, not blank — at most 500.
-    fn open_tabs(&self) -> Vec<OpenTab>;
+    fn open_tabs(&self) -> Answer<Vec<OpenTab>>;
 
     // history
 
     /// Every place in history.
-    fn visits(&self) -> Vec<LocalVisit>;
+    fn visits(&self) -> Answer<Vec<LocalVisit>>;
     /// A visit from another device (Mac: `History.take`).
     fn take_visit(&self, url: &str, title: &str, count: u32, last: f64);
     /// A batch of `take_visit` is over (save once).
@@ -145,6 +165,8 @@ pub struct MemoryState {
     /// `None`: a browser without folders.
     pub groups: Option<Vec<CloudFolder>>,
     pub next_id: u64,
+    /// How many more reads are answered (`None`: all of them).
+    pub answers: Option<u32>,
 }
 
 impl MemoryBrowser {
@@ -167,15 +189,23 @@ impl MemoryBrowser {
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    fn read<T>(&self, f: impl FnOnce(&MemoryState) -> T) -> Answer<T> {
+        let mut s = self.lock();
+        if let Some(left) = &mut s.answers {
+            *left = left.checked_sub(1).ok_or(NoAnswer)?;
+        }
+        Ok(f(&s))
+    }
 }
 
 impl BrowserState for MemoryBrowser {
-    fn spaces(&self) -> Vec<Space> {
-        self.lock().spaces.clone()
+    fn spaces(&self) -> Answer<Vec<Space>> {
+        self.read(|s| s.spaces.clone())
     }
 
-    fn kept_tabs(&self) -> Vec<LiveKept> {
-        self.lock().kept.clone()
+    fn kept_tabs(&self) -> Answer<Vec<LiveKept>> {
+        self.read(|s| s.kept.clone())
     }
 
     fn adopt_spaces(&self, spaces: &[Space]) {
@@ -250,8 +280,8 @@ impl BrowserState for MemoryBrowser {
         }
     }
 
-    fn groups(&self) -> Option<Vec<CloudFolder>> {
-        self.lock().groups.clone()
+    fn groups(&self) -> Answer<Option<Vec<CloudFolder>>> {
+        self.read(|s| s.groups.clone())
     }
 
     fn adopt_groups(&self, folders: &[CloudFolder], removed: &[String]) {
@@ -277,8 +307,8 @@ impl BrowserState for MemoryBrowser {
         }
     }
 
-    fn settings(&self) -> BTreeMap<String, String> {
-        copper_core::settings::filter_cloud_values(&self.lock().settings)
+    fn settings(&self) -> Answer<BTreeMap<String, String>> {
+        self.read(|s| copper_core::settings::filter_cloud_values(&s.settings))
     }
 
     fn apply_settings(&self, values: &BTreeMap<String, String>) {
@@ -288,20 +318,20 @@ impl BrowserState for MemoryBrowser {
         }
     }
 
-    fn bookmarks(&self) -> Vec<Bookmark> {
-        self.lock().bookmarks.clone()
+    fn bookmarks(&self) -> Answer<Vec<Bookmark>> {
+        self.read(|s| s.bookmarks.clone())
     }
 
     fn replace_bookmarks(&self, roots: &[Bookmark]) {
         self.lock().bookmarks = roots.to_vec();
     }
 
-    fn open_tabs(&self) -> Vec<OpenTab> {
-        self.lock().open.iter().take(500).cloned().collect()
+    fn open_tabs(&self) -> Answer<Vec<OpenTab>> {
+        self.read(|s| s.open.iter().take(500).cloned().collect())
     }
 
-    fn visits(&self) -> Vec<LocalVisit> {
-        self.lock().visits.clone()
+    fn visits(&self) -> Answer<Vec<LocalVisit>> {
+        self.read(|s| s.visits.clone())
     }
 
     fn take_visit(&self, url: &str, title: &str, count: u32, last: f64) {
