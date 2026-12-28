@@ -329,8 +329,10 @@ impl History {
     }
 
     /// The title usually lands a beat after the page.
-    pub fn retitle(&mut self, url: &str, title: &str) {
-        let Ok(parsed) = Url::parse(url) else { return };
+    pub fn retitle(&mut self, url: &str, title: &str) -> bool {
+        let Ok(parsed) = Url::parse(url) else {
+            return false;
+        };
         let key = address::history_key(&parsed);
         if let Some(seen) = self.visits.get_mut(&key)
             && !title.is_empty()
@@ -338,7 +340,9 @@ impl History {
         {
             seen.title = title.to_string();
             self.generation += 1;
+            return true;
         }
+        false
     }
 
     /// Remove one place.
@@ -756,6 +760,19 @@ mod tests {
             list.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
             ["news.ycombinator.com", "github.com/copper-browser/copper"]
         );
+    }
+
+    #[test]
+    fn a_title_is_news_only_when_it_changed() {
+        let mut h = History::new();
+        h.record_at("https://a.test/x", "One", SwiftDate(1.0));
+        let g = h.generation();
+        assert!(!h.retitle("https://a.test/x", "One"));
+        assert!(!h.retitle("https://a.test/x", ""));
+        assert!(!h.retitle("https://never.test/", "Two"));
+        assert_eq!(h.generation(), g);
+        assert!(h.retitle("https://a.test/x", "Two"));
+        assert_eq!(h.get("a.test/x").unwrap().title, "Two");
     }
 
     #[test]

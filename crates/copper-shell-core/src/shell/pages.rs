@@ -476,8 +476,10 @@ impl<P: Platform> Shell<P> {
                 if !slot.private
                     && let Some(url) = url
                 {
-                    self.history_mut().retitle(&url, &title);
-                    self.history_changed();
+                    let renamed = self.history_mut().retitle(&url, &title);
+                    if renamed {
+                        self.history_changed_after(RETITLED);
+                    }
                 }
                 self.flush();
             }
@@ -532,6 +534,25 @@ impl<P: Platform> Shell<P> {
                     },
                 );
                 self.set_opener(&opened, id);
+            }
+            PageEvent::AppLink(_) if crate::agents::reading(id) => {}
+            PageEvent::AppLink(url) => {
+                let question = Question {
+                    title: "Open this link in another app?".into(),
+                    detail: Some(url.chars().take(200).collect()),
+                    deny: "Cancel".into(),
+                    allow: "Open".into(),
+                };
+                let weak = self.downgrade();
+                self.view().ask(
+                    self,
+                    question,
+                    Box::new(move |yes| {
+                        if let Some(s) = weak.upgrade().filter(|_| yes) {
+                            s.view().open_outside(&url);
+                        }
+                    }),
+                );
             }
             PageEvent::Crashed(reason) => {
                 self.uncover(id, std::time::Duration::ZERO);
@@ -868,6 +889,10 @@ impl<P: Platform> Shell<P> {
         tex
     }
 }
+
+/// A new title alone waits this long to be written: a page may count in its
+/// title all day, and a visit's own title goes with the visit.
+const RETITLED: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The file name of a site's front page in the icon cache.
 const FRONT: &str = "_";

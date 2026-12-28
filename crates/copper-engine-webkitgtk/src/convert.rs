@@ -195,6 +195,32 @@ pub(crate) fn is_js_identifier(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
+/// Whether `url` is for another app: a scheme WebKit shows nothing for and
+/// Copper does not serve (`copper:`, `copper-easel:`, `copper-addon:`).
+pub(crate) fn is_app_link(url: &str) -> bool {
+    const PAGES: [&str; 9] = [
+        "http",
+        "https",
+        "file",
+        "about",
+        "data",
+        "blob",
+        "javascript",
+        "webkit",
+        "resource",
+    ];
+    let Some((scheme, _)) = url.split_once(':') else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && !scheme.starts_with("copper")
+        && !PAGES.contains(&scheme.as_str())
+}
+
 /// Host of a URL, if it has one.
 pub(crate) fn url_host(url: &str) -> Option<String> {
     let uri = glib::Uri::parse(url, glib::UriFlags::NONE).ok()?;
@@ -249,6 +275,33 @@ mod tests {
         }
         for bad in ["", "2a", "a-b", "a b", "a;alert(1)", "é"] {
             assert!(!is_js_identifier(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn links_for_other_apps() {
+        for app in [
+            "mailto:a@b.test",
+            "TEL:+123",
+            "zoommtg://x/join",
+            "x-y+z.1:q",
+        ] {
+            assert!(is_app_link(app), "{app}");
+        }
+        for page in [
+            "https://a.test/?u=mailto:x",
+            "HTTP://a.test/",
+            "file:///a",
+            "about:blank",
+            "data:text/html,x",
+            "blob:https://a.test/1",
+            "javascript:void 0",
+            "copper://canvas/1",
+            "copper-addon://x/",
+            "/a:b",
+            "",
+        ] {
+            assert!(!is_app_link(page), "{page}");
         }
     }
 
