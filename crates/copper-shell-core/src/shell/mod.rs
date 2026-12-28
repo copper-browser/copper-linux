@@ -38,7 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Pause whatever plays in a page: its own frames and any it can reach.
 pub(crate) const PAUSE_MEDIA: &str = "(() => { const all = (d) => { for (const m of d.querySelectorAll('video, audio')) { try { m.pause(); } catch (_) {} } for (const f of d.querySelectorAll('iframe')) { try { if (f.contentDocument) all(f.contentDocument); } catch (_) {} } }; all(document); })()";
@@ -123,7 +123,8 @@ struct Inner<P: Platform> {
     saved_generation: Cell<u64>,
     flushing: Cell<bool>,
     again: Cell<bool>,
-    history_dirty: Cell<bool>,
+    /// History changed and is written then.
+    history_due: Cell<Option<Instant>>,
     settings_dirty: Cell<bool>,
     timers: RefCell<Vec<Task>>,
     shut: Cell<bool>,
@@ -253,7 +254,7 @@ impl<P: Platform> Shell<P> {
             saved_generation: Cell::new(0),
             flushing: Cell::new(false),
             again: Cell::new(false),
-            history_dirty: Cell::new(false),
+            history_due: Cell::new(None),
             settings_dirty: Cell::new(false),
             timers: RefCell::default(),
             shut: Cell::new(false),
@@ -1439,23 +1440,29 @@ impl<P: Platform> Shell<P> {
     }
 
     /// [`Shell::history_changed`], written `after` from now (or with the
-    /// write already waiting). Visits synced from other devices arrive
-    /// every few seconds while they browse; each write is the whole file.
+    /// write already waiting, if that is sooner). Visits synced from other
+    /// devices arrive every few seconds while they browse, and some pages
+    /// count in their title; each write is the whole file.
     pub fn history_changed_after(&self, after: Duration) {
-        if self.0.history_dirty.replace(true) {
+        let due = Instant::now() + after;
+        if self.0.history_due.get().is_some_and(|at| at <= due) {
             return;
         }
+        self.0.history_due.set(Some(due));
         let weak = self.downgrade();
         P::Loop::spawn_local(async move {
             P::Loop::sleep(after).await;
-            if let Some(s) = weak.upgrade() {
+            // Unless a sooner write took this one's place.
+            if let Some(s) = weak.upgrade()
+                && s.0.history_due.get() == Some(due)
+            {
                 s.write_history();
             }
         });
     }
 
     fn write_history(&self) {
-        if !self.0.history_dirty.replace(false) {
+        if self.0.history_due.take().is_none() {
             return;
         }
         let list = self.history().to_file(copper_core::SwiftDate::now());
