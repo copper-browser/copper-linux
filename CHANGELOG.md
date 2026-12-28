@@ -31,6 +31,9 @@ release dates.
   or folder with many kept tabs asked a second time when another device had
   just synced, or when the cloud was out of reach for a minute; dismissing
   that question brought the space back.
+- **An edit made just before another device's change arrives syncs at once.**
+  A bookmark, setting or visit from that last second stayed on this computer
+  until the next edit or reconnect.
 
 ## 0.8.2 — 2026-12-16
 
