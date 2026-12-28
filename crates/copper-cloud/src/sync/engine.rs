@@ -1841,6 +1841,7 @@ impl SyncEngine {
     /// Make this device's spaces the merged document's: spaces added, edited,
     /// ordered, and those gone removed; kept tabs opened (asleep) or closed.
     fn apply_spaces(&self, doc: &SpacesDoc, base: Option<&SpacesDoc>) {
+        let doc = &merge::pins_filed(doc, &doc.spaces);
         // Unfiled Saved copies of one address fold to one (Copper#237); the
         // copies open here close below, as gone from the document.
         let tabs = merge::one_saved_per_address(merge::one_pin_per_site(
@@ -4081,5 +4082,94 @@ mod tests {
             !asks.iter().any(|a| a == "POST /v1/sync/history"),
             "a reconnect must not push history in its backoff: {asks:?}"
         );
+    }
+
+    // MARK: pins filed under a space the document doesn't have
+
+    #[test]
+    fn a_pin_whose_space_is_gone_is_filed_under_the_first_space() {
+        const MAIL: &str = "https://mail.test/";
+        const NEWS: &str = "https://news.test/";
+        const DOCS: &str = "https://docs.test/a";
+        const FRESH: &str = "C0000000-0000-4000-8000-00000000000C";
+        let entry = |space: &str, url: &str, pinned: bool| KeptTab {
+            key: format!("{}|{url}", stem(space, pinned, url)),
+            space: space.into(),
+            url: url.into(),
+            title: "T".into(),
+            pinned,
+            pin: pinned.then(|| "P".into()),
+            ..Default::default()
+        };
+        // Home went to another cloud; the pins are still filed under it.
+        let mut server = spaces_doc(
+            vec![
+                entry(HOME, DOCS, true),
+                entry(HOME, MAIL, true),
+                entry(WORK, "https://w.test/", false),
+            ],
+            Some(vec![entry(HOME, "https://docs.test/b", true)]),
+        );
+        server.spaces = vec![space(WORK, "Work")];
+        let pins = |d: &SpacesDoc| -> Vec<(String, String)> {
+            let all = d.tabs.iter().chain(d.other_pins.iter().flatten());
+            all.filter(|t| t.pinned)
+                .map(|t| (t.space.clone(), t.url.clone()))
+                .collect()
+        };
+        let under_work = |urls: &[&str]| -> Vec<(String, String)> {
+            urls.iter().map(|u| (WORK.into(), u.to_string())).collect()
+        };
+        let all = under_work(&[DOCS, MAIL, "https://docs.test/b"]);
+
+        // A device that joins, with a pin of its own and one they share.
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("m", FRESH, MAIL, Some("M"), None),
+            tab("n", FRESH, NEWS, Some("N"), None),
+        ]);
+        b.edit(|s| s.spaces = vec![space(FRESH, "Fresh")]);
+        let e = launch(dir.path(), &b);
+        let merged = merge::spaces(None, &e.build_spaces(None), &server);
+        let mut joined = pins(&merged);
+        joined.sort();
+        let mut want = all.clone();
+        want.push((FRESH.into(), NEWS.into()));
+        want.sort();
+        assert_eq!(joined, want);
+
+        // Edits on both sides.
+        let mut mine = server.clone();
+        mine.tabs.push(entry(WORK, "https://mine.test/", false));
+        let mut theirs = server.clone();
+        theirs.tabs.push(entry(WORK, "https://theirs.test/", false));
+        let merged = merge::spaces(Some(&server), &mine, &theirs);
+        assert_eq!(pins(&merged), all);
+        assert_eq!(merged.tabs.len(), 5);
+        assert_eq!(Loss::between(&theirs, &merged), Loss::default());
+
+        // A device that takes the server's copy as it is opens the pins, and
+        // its next write files them where they are.
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![]);
+        b.edit(|s| s.spaces = vec![space(WORK, "Work")]);
+        let e = launch(dir.path(), &b);
+        e.apply_spaces(&server, Some(&server));
+        let kept = b.snapshot().kept;
+        assert!(kept.iter().all(|t| t.space == WORK), "{kept:?}");
+        assert_eq!(kept.len(), 4);
+        let out = e.outgoing_spaces(Some(&server));
+        assert_eq!(pins(&out), all);
+        assert_eq!(Loss::between(&server, &out), Loss::default());
+        // One that never opened them still sends them.
+        b.edit(|s| s.kept.clear());
+        assert_eq!(pins(&e.outgoing_spaces(Some(&server))), all);
+        // Unpinned here, it goes.
+        e.with(|s| {
+            let key = entry(HOME, MAIL, true).key;
+            s.saved.intents.removed.insert(key, 1);
+        });
+        let left = pins(&e.outgoing_spaces(Some(&server)));
+        assert_eq!(left, under_work(&[DOCS, "https://docs.test/b"]));
     }
 }

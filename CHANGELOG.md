@@ -9,6 +9,12 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **Pins outlive the space they were filed under on Copper Cloud.** If that
+  space was no longer in the synced document, a merge dropped its pins on
+  every device. They are now filed under the first space.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.
