@@ -178,7 +178,7 @@ instance from before single sign-on answers 404, and Copper says so.
 
 | Switch | What | Notes |
 |---|---|---|
-| Spaces and kept tabs | Every space (name, colour, icon, theme, profile *name*, order) and its pinned and Saved tabs | Today's tabs stay on this computer. A profile syncs only as a name; the cookies behind it never travel. A site's other pins (two Google accounts, say) sync too, matched by the address each was pinned at; they travel beside the site's first pin (`extra`), which builds before 2026-12 neither show nor remove. Closing a Saved tab (Ctrl+W, an agent, `copper close`) only puts it to sleep, so it stays kept everywhere; the × on its row, the menu's Close Tab or Unsave remove it, and that removal is what syncs. |
+| Spaces and kept tabs | Every space (name, colour, icon, theme, profile *name*, order) and its pinned and Saved tabs | Today's tabs stay on this computer. A profile syncs only as a name; the cookies behind it never travel. A site's other pins (two Google accounts, say) sync too, matched by the address each was pinned at; they travel beside the site's first pin (`extra`), which builds before 2026-12 neither show nor remove. Pins belong to no space: they are filed under the first one, and stay when the space they were filed under goes. Closing a Saved tab (Ctrl+W, an agent, `copper close`) only puts it to sleep, so it stays kept everywhere; the × on its row, the menu's Close Tab or Unsave remove it, and that removal is what syncs. |
 | Settings | A short allowlist (below) | Never passwords, paths, keys, accounts or agent setup. |
 | Bookmarks | The whole tree, folders and all | |
 | Open tabs | This computer's open (non-pinned) tabs, for your other devices to see | One way only: another device's tabs never open here by themselves. Click one to open it. |
@@ -187,7 +187,9 @@ instance from before single sign-on answers 404, and Copper says so.
 
 **Settings that sync:** `look` (light, dark or system), `sidebar` (tabs in a
 column or a row), `glyph`, `tabs.switching`, `tabs.sleep`, `spaces.swipe`,
-`shield`, `autocorrect` and `sections.archive`.
+`shield`, `autocorrect` and `sections.archive`. Settings only another Copper
+has (the Mac's `sheer` and `menu.actions`) stay in the cloud's copy as they
+are, and so do fields a newer Copper adds to the spaces document.
 
 **Settings that never sync:** passwords and passkeys, the downloads folder,
 the sidebar width, the zoom kept for each site (`zoom.<host>`), everything in `agent.json`, model keys, Bitwarden and
@@ -211,10 +213,10 @@ ways: the copy last synced, this computer's, and the server's.
 Spaces add one rule: **a computer only overwrites what was changed on it.**
 Copper notes each change you make here to kept tabs and folders — filing a
 tab, taking it out of a folder, saving, unsaving or removing a kept tab,
-deleting a folder, whether by hand, by dragging or through an agent's
+deleting a folder or a space, whether by hand, by dragging or through an agent's
 tools. For anything the server already has, only those changes go up;
-anything else this computer has (a session copied from another computer,
-folders it never got) is taken back to the server's copy instead of
+anything else this computer has or lacks (a session copied from another
+computer, a lost one, folders it never got) is taken back to the server's copy instead of
 published. The notes are kept in `cloud-sync.json`, so a change made
 offline still goes up after a relaunch, and each is dropped once the server
 has it. The first spaces sync after launch, and after every reconnect,
@@ -227,13 +229,18 @@ folder that still holds tabs, Copper stops and asks:
 
 - *This computer is about to unfile 12 tabs on all your devices* —
   **Sync It** sends it; **Undo Here** puts this computer back the way your
-  other devices have it. Deleting a space you confirmed is not asked again.
+  other devices have it. Deleting a space you confirmed is not asked
+  again, also when it goes up later or takes several tries.
 - *Another device unfiled 12 tabs* — **Accept** takes it here; **Keep
   Mine** keeps your folders and tabs and sends them back to the others.
 
 Every spaces publish and apply is logged (`cloud publish|apply doc=spaces
 v=… unfiled=N removed=M folders-=K held=yes|no`), in the log and in the
 cloud's own log.
+
+A sync reads the browser through its window. If the window doesn't answer
+(frozen for 30 seconds, or closing), nothing is sent and nothing pulled is
+taken as applied; that part syncs again a few seconds later.
 
 History is not a document. New visits go up in batches. Other devices'
 visits come down from where the last pull stopped. Copper pulls at sign-in,

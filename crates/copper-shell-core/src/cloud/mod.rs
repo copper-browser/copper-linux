@@ -226,9 +226,10 @@ struct Seen {
     history: u64,
     bookmarks: u64,
     settings: BTreeMap<String, String>,
-    /// The kept tabs and the folder ids, for the intents.
+    /// The kept tabs, the folder ids and the space ids, for the intents.
     kept: Vec<copper_cloud::sync::LiveKept>,
     folders: Vec<String>,
+    spaces: Vec<String>,
 }
 
 fn snapshot<P: Platform>(shell: &Shell<P>) -> Seen {
@@ -242,6 +243,7 @@ fn snapshot<P: Platform>(shell: &Shell<P>) -> Seen {
             .into_iter()
             .map(|g| g.id)
             .collect(),
+        spaces: shell.browser().spaces().map(|s| s.id.clone()).collect(),
     }
 }
 
@@ -251,22 +253,43 @@ pub fn mark_seen<P: Platform>(shell: &Shell<P>) {
     SEEN.with(|s| *s.borrow_mut() = Some(now));
 }
 
-/// Before a remote apply: whatever was changed here since the last look
-/// goes to the engine as intents first, so the apply's own marking-seen
+/// Before a remote apply, and at the quit: whatever was changed here since
+/// the last look goes to the engine first, so the apply's own marking-seen
 /// never swallows an edit made here.
 pub(crate) fn take_local_edits<P: Platform>(shell: &Shell<P>) {
     let now = snapshot(shell);
     let before = SEEN.with(|s| s.borrow_mut().replace(now.clone()));
     if let (Some(before), Some(cloud)) = (before, get()) {
-        intents(cloud, &before, &now);
+        edited(cloud, &before, &now);
     }
 }
 
-fn intents(cloud: &Cloud, before: &Seen, now: &Seen) {
+/// Tell the engine what was changed here between two looks.
+fn edited(cloud: &Cloud, before: &Seen, now: &Seen) {
+    // Recorded signed in or not: an edit made offline still goes up later.
     if before.kept != now.kept || before.folders != now.folders {
         cloud
             .sync
             .local_edit(&before.kept, &now.kept, &before.folders, &now.folders);
+    }
+    if before.spaces != now.spaces {
+        cloud.sync.local_spaces(&before.spaces, &now.spaces);
+    }
+    if !cloud.client.is_signed_in() || !cloud.sync.is_on() {
+        return;
+    }
+    if now.browser != before.browser {
+        cloud.changed(Domain::Spaces);
+        cloud.changed(Domain::Tabs);
+    }
+    if now.history != before.history {
+        cloud.changed(Domain::History);
+    }
+    if now.bookmarks != before.bookmarks {
+        cloud.changed(Domain::Bookmarks);
+    }
+    if now.settings != before.settings {
+        cloud.changed(Domain::Settings);
     }
 }
 
@@ -294,25 +317,8 @@ fn poll_local<P: Platform>(shell: &Shell<P>) {
     let before = SEEN.with(|s| s.borrow_mut().replace(now.clone()));
     let Some(before) = before else { return };
     let Some(cloud) = get() else { return };
-    // Recorded signed in or not: an edit made offline still goes up later.
-    intents(cloud, &before, &now);
+    edited(cloud, &before, &now);
     ask_held(shell, cloud);
-    if !cloud.client.is_signed_in() || !cloud.sync.is_on() {
-        return;
-    }
-    if now.browser != before.browser {
-        cloud.changed(Domain::Spaces);
-        cloud.changed(Domain::Tabs);
-    }
-    if now.history != before.history {
-        cloud.changed(Domain::History);
-    }
-    if now.bookmarks != before.bookmarks {
-        cloud.changed(Domain::Bookmarks);
-    }
-    if now.settings != before.settings {
-        cloud.changed(Domain::Settings);
-    }
 }
 
 // MARK: held

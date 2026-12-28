@@ -165,6 +165,7 @@ fn is_restorable_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.starts_with("http://")
         || lower.starts_with("https://")
+        || lower.starts_with("file://")
         || lower.starts_with("copper://canvas")
 }
 
@@ -736,6 +737,8 @@ impl Browser {
             None => {
                 for tid in &row.tabs {
                     self.tabs.remove(tid);
+                    // The shell drops a closed tab's page on this.
+                    self.changed(BrowserEvent::TabClosed(tid.clone()));
                 }
             }
         }
@@ -1809,6 +1812,46 @@ mod tests {
     }
 
     #[test]
+    fn a_space_deleted_with_its_tabs_says_each_one_closed() {
+        let mut b = Browser::new();
+        let kept = b.open_tab("https://kept.test/", opts(true));
+        let gone = b.add_space("Gone");
+        b.switch_space(&gone);
+        let mut tabs = [
+            b.open_tab("https://a.test/", opts(true)),
+            b.open_tab("https://b.test/", opts(false)),
+        ];
+        b.take_events();
+        assert!(b.remove_space(&gone, None));
+        let mut closed: Vec<TabId> = b
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                BrowserEvent::TabClosed(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        closed.sort_by(|x, y| x.0.cmp(&y.0));
+        tabs.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(closed, tabs);
+        assert_eq!(b.active_id(), Some(kept.clone()));
+
+        // Kept, they move: nothing closes.
+        let other = b.add_space("Other");
+        let home = b.current_space_id().to_string();
+        b.switch_space(&other);
+        let moved = b.open_tab("https://m.test/", opts(true));
+        b.take_events();
+        assert!(b.remove_space(&other, Some(&home)));
+        assert!(
+            !b.take_events()
+                .iter()
+                .any(|e| matches!(e, BrowserEvent::TabClosed(_)))
+        );
+        assert_eq!(b.tab(&moved).unwrap().space, home);
+    }
+
+    #[test]
     fn adopt_spaces_adds_updates_orders_and_keeps_unlisted() {
         let mut b = Browser::new();
         let home = b.current_space_id().to_string();
@@ -1835,6 +1878,34 @@ mod tests {
         let again: Vec<Space> = b.spaces().take(2).cloned().collect();
         assert!(!b.adopt_spaces(&again), "nothing new: no change");
         assert!(b.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_local_file_is_kept_pinned_saved_or_not_and_reopens() {
+        let mut b = Browser::new();
+        let pin = b.open_tab("file:///home/me/pinned.html", opts(false));
+        assert!(b.pin(&pin, None));
+        saved_tab(&mut b, "file:///home/me/saved.html");
+        let today = b.open_tab("file:///home/me/today.html", opts(true));
+        let back = Browser::from_session(&b.to_session());
+        let mut urls: Vec<&str> = back.all_tabs().map(|t| t.url.as_str()).collect();
+        urls.sort_unstable();
+        assert_eq!(
+            urls,
+            [
+                "file:///home/me/pinned.html",
+                "file:///home/me/saved.html",
+                "file:///home/me/today.html"
+            ]
+        );
+        assert_eq!(back.pins().len(), 1);
+        b.close_tab(&today, true);
+        let again = b.reopen_closed().unwrap();
+        assert_eq!(b.tab(&again).unwrap().url, "file:///home/me/today.html");
+        // What only lives in the page is still not kept.
+        b.open_tab("data:text/html,x", opts(false));
+        b.open_tab("about:blank", opts(false));
+        assert_eq!(b.to_session().tab_count(), 3);
     }
 
     #[test]
