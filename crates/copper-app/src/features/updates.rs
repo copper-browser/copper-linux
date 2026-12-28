@@ -4,7 +4,8 @@
 //! feed, its cadence, what was seen — is copper-shell-core's
 //! [`copper_shell_core::updates`], re-exported here.
 //!
-//! Inside a Flatpak it does not look at all — updates come through Flatpak.
+//! A Flatpak looks too: ours is installed from a bundle, which has no
+//! remote, so `flatpak update` and software centres never see a new one.
 
 pub use copper_shell_core::updates::*;
 
@@ -37,7 +38,7 @@ pub const CHANNEL: Channel = Channel {
     releases: RELEASES,
     tag_page: "https://github.com/copper-browser/copper-linux/releases/tag/",
     system: "Linux",
-    managed: flatpak,
+    managed: || false,
 };
 
 /// What GTK gives the update check.
@@ -178,78 +179,73 @@ impl View {
             }
         }
         let mut rows: Vec<gtk::Widget> = Vec::new();
-        if flatpak() {
-            let r = line(
-                &format!("You have Copper {}", version()),
-                "Updates come through Flatpak — your software centre, or flatpak update, installs new versions",
-            );
-            rows.push(r.upcast());
-            note.set_text("This Copper is a Flatpak, so it doesn’t look for updates itself.");
+        let Status {
+            checking,
+            error,
+            latest,
+            checked,
+        } = status::<Gtk>();
+        let newer = latest.as_ref().filter(|l| is_newer(&l.version, version()));
+        let status = if checking {
+            "Checking…".to_string()
+        } else if let Some(l) = newer {
+            let mut s = format!("Copper {} is available", l.version);
+            if let Some(d) = published(&l.published_at) {
+                s.push_str(&format!(" · {d}"));
+            }
+            if error.is_some() {
+                s.push_str(" · couldn’t check again just now");
+            }
+            s
+        } else if let Some(e) = &error {
+            e.clone()
+        } else if latest.is_none() {
+            "Not checked yet — Copper looks every quarter hour on its own".to_string()
         } else {
-            let Status {
-                checking,
-                error,
-                latest,
-                checked,
-            } = status::<Gtk>();
-            let newer = latest.as_ref().filter(|l| is_newer(&l.version, version()));
-            let status = if checking {
-                "Checking…".to_string()
-            } else if let Some(l) = newer {
-                let mut s = format!("Copper {} is available", l.version);
-                if let Some(d) = published(&l.published_at) {
-                    s.push_str(&format!(" · {d}"));
-                }
-                if error.is_some() {
-                    s.push_str(" · couldn’t check again just now");
-                }
-                s
-            } else if let Some(e) = &error {
-                e.clone()
-            } else if latest.is_none() {
-                "Not checked yet — Copper looks every quarter hour on its own".to_string()
-            } else {
-                "Up to date".to_string()
-            };
-            let r = line(&format!("You have Copper {}", version()), &status);
-            let b = button(if checking { "Checking…" } else { "Check now" }, false);
-            b.set_sensitive(!checking);
+            "Up to date".to_string()
+        };
+        let r = line(&format!("You have Copper {}", version()), &status);
+        let b = button(if checking { "Checking…" } else { "Check now" }, false);
+        b.set_sensitive(!checking);
+        let weak = shell.downgrade();
+        b.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                crate::addons::updates::app_checked(); // Addons: Check now asks for addons too
+                check::<Gtk>(&s, true);
+            }
+        });
+        r.add_suffix(&b);
+        rows.push(r.upcast());
+        if let Some(l) = newer {
+            let r = line(
+                &format!("Copper {} is available", l.version),
+                if flatpak() {
+                    "Run the install command again: it replaces this Flatpak and keeps your tabs and settings."
+                } else {
+                    "The .deb and the Flatpak are on the release page. Your package manager installs it — Copper never replaces itself."
+                },
+            );
+            let d = button("Download", true);
             let weak = shell.downgrade();
-            b.connect_clicked(move |_| {
+            d.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    crate::addons::updates::app_checked(); // Addons: Check now asks for addons too
-                    check::<Gtk>(&s, true);
+                    open_release(&s);
                 }
             });
-            r.add_suffix(&b);
+            r.add_suffix(&d);
             rows.push(r.upcast());
-            if let Some(l) = newer {
-                let r = line(
-                    &format!("Copper {} is available", l.version),
-                    "The .deb and the Flatpak are on the release page. Your package manager installs it — Copper never replaces itself.",
-                );
-                let d = button("Download", true);
-                let weak = shell.downgrade();
-                d.connect_clicked(move |_| {
-                    if let Some(s) = weak.upgrade() {
-                        open_release(&s);
-                    }
-                });
-                r.add_suffix(&d);
-                rows.push(r.upcast());
-                if let Some(n) = l.notes.as_deref().filter(|n| !n.trim().is_empty()) {
-                    rows.push(line(&format!("What’s new in {}", l.version), n).upcast());
-                }
+            if let Some(n) = l.notes.as_deref().filter(|n| !n.trim().is_empty()) {
+                rows.push(line(&format!("What’s new in {}", l.version), n).upcast());
             }
-            let mut text = "Updates come from github.com/copper-browser/copper-linux".to_string();
-            if let Some(t) = checked {
-                text.push_str(&format!(
-                    " · last checked {}",
-                    format::ago::<Glib>(t, now_unix())
-                ));
-            }
-            note.set_text(&text);
         }
+        let mut text = "Updates come from github.com/copper-browser/copper-linux".to_string();
+        if let Some(t) = checked {
+            text.push_str(&format!(
+                " · last checked {}",
+                format::ago::<Glib>(t, now_unix())
+            ));
+        }
+        note.set_text(&text);
         for r in &rows {
             if let Some(row) = r.downcast_ref::<adw::PreferencesRow>() {
                 g.add(row);

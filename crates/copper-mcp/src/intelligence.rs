@@ -394,6 +394,11 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// `path` is there but doesn't read as [`IntelligenceKeys`].
+fn unreadable(path: &Path) -> bool {
+    path.exists() && read_json::<IntelligenceKeys>(path).is_none()
+}
+
 /// `intelligence.json` and `cloud-intelligence.json`, read without side
 /// effects (an unreadable file reads as absent).
 pub fn read_files(store: &Store) -> IntelligenceSource {
@@ -1134,6 +1139,11 @@ pub fn control(
             out.insert("refreshing".into(), json!(true));
             out
         }
+        // It would be saved over: a slip in a hand-edited file must not cost
+        // the keys in it.
+        "set" if unreadable(&store.path(DataFile::Intelligence)) => {
+            return json!({ "error": "intelligence.json can't be read (it isn't valid JSON), so nothing was changed. Fix it or move it away first." });
+        }
         "set" => match set(&source.local, source.cloud.as_ref(), params) {
             Err(e) => return json!({ "error": e }),
             Ok((next, applied)) => {
@@ -1159,6 +1169,23 @@ pub fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_with_a_slip_in_it_is_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(copper_core::Paths::new(dir.path(), dir.path()));
+        let path = store.path(DataFile::Intelligence);
+        let typed = r#"{"routerKey":"k-1","jevKey":"k-2",}"#;
+        std::fs::write(&path, typed).unwrap();
+        let p = json!({"op": "set", "tier": "haiku"});
+        let set = || control(p.as_object().unwrap(), &store, false, "never", || {});
+        assert!(set()["error"].as_str().unwrap().contains("can't be read"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), typed);
+        std::fs::write(&path, typed.replace(",}", "}")).unwrap();
+        assert_eq!(set()["tier"], "haiku");
+        let kept: IntelligenceKeys = store.load().unwrap().value;
+        assert_eq!(kept.router_key.as_deref(), Some("k-1"));
+    }
 
     #[test]
     fn control_answers_and_writes() {
