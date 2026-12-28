@@ -9,6 +9,13 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **Settings only the Mac has stay on Copper Cloud.** Changing a setting on
+  Linux erased the ones Linux doesn't know (the see-through window, the
+  right-click actions) for your Macs. They now stay, and so does anything a
+  newer Copper adds to spaces, kept tabs and folders.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.

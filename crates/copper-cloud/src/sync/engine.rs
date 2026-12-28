@@ -59,6 +59,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+/// Marks a base ([`SyncBase::extra`]) that holds the server's whole document,
+/// what this build doesn't know of it included.
+const WHOLE: &str = "whole";
+
 /// One sync domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Domain {
@@ -334,6 +338,10 @@ impl std::fmt::Debug for SyncEngine {
 /// it would read back there.
 trait Doc: Serialize + DeserializeOwned + PartialEq + Clone + Send + Sync + 'static {
     fn normalized(self) -> Self;
+
+    /// Put back, from the copy this one replaces on the server, what this
+    /// build doesn't know: a newer Copper's settings and fields.
+    fn carry(&mut self, _was: &Self) {}
 }
 
 impl Doc for SpacesDoc {
@@ -347,15 +355,53 @@ impl Doc for SpacesDoc {
         {
             t.extra.clear();
         }
+        for f in self.groups.iter_mut().flatten() {
+            f.extra.clear();
+        }
         self
+    }
+
+    fn carry(&mut self, was: &Self) {
+        self.extra = was.extra.clone();
+        let tabs: HashMap<&str, _> = was
+            .tabs
+            .iter()
+            .chain(was.other_pins.iter().flatten())
+            .map(|t| (t.key.as_str(), &t.extra))
+            .collect();
+        for t in self
+            .tabs
+            .iter_mut()
+            .chain(self.other_pins.iter_mut().flatten())
+        {
+            if let Some(extra) = tabs.get(t.key.as_str()) {
+                t.extra = (*extra).clone();
+            }
+        }
+        for f in self.groups.iter_mut().flatten() {
+            let mut old = was.groups.iter().flatten();
+            if let Some(old) = old.find(|o| o.id.eq_ignore_ascii_case(&f.id)) {
+                f.extra = old.extra.clone();
+            }
+        }
     }
 }
 
 impl Doc for SettingsDoc {
     fn normalized(mut self) -> Self {
         self.v = 1;
+        self.values = copper_core::settings::filter_cloud_values(&self.values);
         self.extra.clear();
         self
+    }
+
+    fn carry(&mut self, was: &Self) {
+        self.extra = was.extra.clone();
+        for (key, value) in &was.values {
+            self.values
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
     }
 }
 
@@ -435,6 +481,17 @@ struct WireDoc {
     version: i64,
     #[serde(default)]
     payload: Option<String>,
+}
+
+impl WireDoc {
+    /// The base this copy is once it is applied here: the server's own bytes.
+    fn base(self) -> SyncBase {
+        SyncBase {
+            version: self.version,
+            payload: self.payload.unwrap_or_default(),
+            extra: Default::default(),
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -653,19 +710,29 @@ impl SyncEngine {
         self.save_state();
     }
 
-    fn base<T: Doc>(&self, domain: &str) -> Option<T> {
+    /// The base as the server has it.
+    fn whole_base<T: Doc>(&self, domain: &str) -> Option<T> {
         self.with(|s| s.saved.docs.get(domain).cloned())
             .and_then(|b| b.decode::<T>().ok())
-            .map(Doc::normalized)
     }
 
+    fn base<T: Doc>(&self, domain: &str) -> Option<T> {
+        self.whole_base(domain).map(Doc::normalized)
+    }
+
+    /// `None` for a base from Copper 0.8.2 or older, which kept only what it
+    /// knew of the document: the server's copy is read again.
     fn base_version(&self, domain: &str) -> Option<i64> {
-        self.with(|s| s.saved.docs.get(domain).map(|b| b.version))
+        self.with(|s| {
+            let base = s.saved.docs.get(domain)?;
+            base.extra.contains_key(WHOLE).then_some(base.version)
+        })
     }
 
     fn set_base(&self, domain: &str, base: Option<SyncBase>) {
         self.with(|s| match base {
-            Some(b) => {
+            Some(mut b) => {
+                b.extra.insert(WHOLE.into(), true.into());
                 s.saved.docs.insert(domain.to_string(), b);
             }
             None => {
@@ -1208,14 +1275,11 @@ impl SyncEngine {
                 }
                 me.applying(|| (ops.apply)(&me, &merged, base.as_ref()));
             }
-            me.set_base(
-                name,
-                Some(SyncBase::from_doc(doc.version, &server).map_err(encode_failure)?),
-            );
+            let version = doc.version;
+            me.set_base(name, Some(doc.base()));
             me.pulled(domain);
             me.note(format!(
-                "Pulled {name} v{}{}",
-                doc.version,
+                "Pulled {name} v{version}{}",
                 if merged == local { "" } else { " — applied" }
             ));
             if merged != server {
@@ -1273,7 +1337,11 @@ impl SyncEngine {
             if !(ops.admit)(self, false, version, self.base::<T>(name).as_ref(), &doc) {
                 return Ok(());
             }
-            let payload = encode_doc(&doc).map_err(encode_failure)?;
+            let mut whole = doc.clone();
+            if let Some(was) = self.whole_base::<T>(name) {
+                whole.carry(&was);
+            }
+            let payload = encode_doc(&whole).map_err(encode_failure)?;
             let body = json!({"base_version": version, "payload": encode_base64(&payload)});
             match self
                 .inner
@@ -1327,14 +1395,11 @@ impl SyncEngine {
                         }
                         self.applying(|| (ops.apply)(self, &merged, base.as_ref()));
                     }
-                    self.set_base(
-                        name,
-                        Some(SyncBase::from_doc(current.version, &server).map_err(encode_failure)?),
-                    );
                     self.note(format!(
                         "Merged {name} with v{} from another device",
                         current.version
                     ));
+                    self.set_base(name, Some(current.base()));
                     if merged == server {
                         self.intents_sent(domain, upto);
                         return Ok(());
@@ -1555,12 +1620,9 @@ impl SyncEngine {
                     }
                 }
             });
-            me.set_base(
-                "spaces",
-                Some(SyncBase::from_doc(doc.version, &server).map_err(encode_failure)?),
-            );
-            me.pulled(Domain::Spaces);
             me.note(format!("Kept this device's spaces over v{}", doc.version));
+            me.set_base("spaces", Some(doc.base()));
+            me.pulled(Domain::Spaces);
             let upto = me.intents_upto();
             let out = me.outgoing_spaces(Some(&server)).normalized();
             if out != server {
@@ -3931,8 +3993,9 @@ mod tests {
     // MARK: a reconnect sends what changed while the cloud was out of reach
 
     /// A pretend instance on loopback: every request is noted as
-    /// `METHOD path`; while `down`, each is answered 503. Up, the docs list
-    /// says bookmarks are at v3 and a PUT is taken as v4; the rest is 404.
+    /// `METHOD path`, after the document it sends, if any; while `down`, each
+    /// is answered 503. Up, the docs list says bookmarks are at v3 and a PUT is
+    /// taken as v4; the rest is 404.
     async fn pretend_instance(
         down: Arc<std::sync::atomic::AtomicBool>,
         seen: Arc<Mutex<Vec<String>>>,
@@ -3950,7 +4013,7 @@ mod tests {
                     let mut buf = vec![];
                     let mut chunk = [0u8; 4096];
                     // Headers, then as much body as Content-Length says.
-                    let (head, body_len) = loop {
+                    let (head, body_len, len) = loop {
                         let Ok(n) = sock.read(&mut chunk).await else {
                             return;
                         };
@@ -3968,7 +4031,7 @@ mod tests {
                                         .then(|| v.trim().parse::<usize>().ok())?
                                 })
                                 .unwrap_or(0);
-                            break (head, end + 4 + len);
+                            break (head, end + 4 + len, len);
                         }
                     };
                     while buf.len() < body_len {
@@ -3979,6 +4042,10 @@ mod tests {
                             break;
                         }
                         buf.extend_from_slice(&chunk[..n]);
+                    }
+                    if let Ok(put) = serde_json::from_slice::<Value>(&buf[body_len - len..]) {
+                        let sent = decode_base64(put["payload"].as_str().unwrap_or("")).unwrap();
+                        seen.lock().unwrap().push(String::from_utf8(sent).unwrap());
                     }
                     let line: Vec<&str> = head.lines().next().unwrap_or("").split(' ').collect();
                     let ask = format!("{} {}", line[0], line.get(1).unwrap_or(&""));
@@ -4081,5 +4148,81 @@ mod tests {
             !asks.iter().any(|a| a == "POST /v1/sync/history"),
             "a reconnect must not push history in its backoff: {asks:?}"
         );
+    }
+
+    // MARK: what this build doesn't know
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_this_build_does_not_know_survives_a_write() {
+        use copper_core::cloud::{CloudAccount, CloudFile, CloudLink, SyncPrefs};
+        let seen = Arc::new(Mutex::new(vec![]));
+        let port = pretend_instance(Default::default(), seen.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path())
+            .save(&CloudFile {
+                device_id: HOME.into(),
+                link: Some(CloudLink {
+                    url: format!("http://127.0.0.1:{port}"),
+                    key: "test-key".into(),
+                    ..Default::default()
+                }),
+                account: Some(CloudAccount {
+                    user_id: WORK.into(),
+                    device_id: HOME.into(),
+                    ..Default::default()
+                }),
+                token: Some("test-token".into()),
+                sync: SyncPrefs {
+                    settings: true,
+                    spaces: true,
+                    on: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let b = browser(vec![tab("a", HOME, KEPT_AT, None, None)]);
+        b.edit(|s| {
+            s.settings.insert("look".into(), "light".into());
+            s.groups = Some(vec![copper_core::cloud::CloudFolder {
+                id: "F0000000-0000-4000-8000-00000000000F".into(),
+                name: "Reading".into(),
+                ..Default::default()
+            }]);
+        });
+        let e = launch(dir.path(), &b);
+        // The server's copies, written by a newer Copper.
+        let settings = json!({"v": 1, "later": 1, "values":
+            {"look": "light", "sheer": "false", "menu.actions": "[]"}});
+        let mut spaces = serde_json::to_value(e.build_spaces(None)).unwrap();
+        spaces["later"] = json!(2);
+        spaces["tabs"][0]["later"] = json!(3);
+        spaces["groups"][0]["later"] = json!(4);
+        for (domain, doc) in [("settings", &settings), ("spaces", &spaces)] {
+            e.set_base(domain, Some(SyncBase::from_doc(3, doc).unwrap()));
+        }
+        e.with(|s| s.fresh = false);
+        // They alone are no change of this device's.
+        e.push(Domain::Settings).await;
+        e.push(Domain::Spaces).await;
+        assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+
+        // A change here sends them back as they were.
+        b.edit(|s| {
+            s.settings.insert("look".into(), "dark".into());
+            s.spaces[1].name = "Office".into();
+        });
+        e.push(Domain::Settings).await;
+        e.push(Domain::Spaces).await;
+        let sent: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|s| serde_json::from_str(s).ok())
+            .collect();
+        let mut settings = settings;
+        settings["values"]["look"] = json!("dark");
+        spaces["spaces"][1]["name"] = json!("Office");
+        assert_eq!(sent, [settings, spaces]);
     }
 }
