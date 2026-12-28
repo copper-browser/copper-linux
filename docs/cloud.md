@@ -211,10 +211,10 @@ ways: the copy last synced, this computer's, and the server's.
 Spaces add one rule: **a computer only overwrites what was changed on it.**
 Copper notes each change you make here to kept tabs and folders — filing a
 tab, taking it out of a folder, saving, unsaving or removing a kept tab,
-deleting a folder, whether by hand, by dragging or through an agent's
+deleting a folder or a space, whether by hand, by dragging or through an agent's
 tools. For anything the server already has, only those changes go up;
-anything else this computer has (a session copied from another computer,
-folders it never got) is taken back to the server's copy instead of
+anything else this computer has or lacks (a session copied from another
+computer, a lost one, folders it never got) is taken back to the server's copy instead of
 published. The notes are kept in `cloud-sync.json`, so a change made
 offline still goes up after a relaunch, and each is dropped once the server
 has it. The first spaces sync after launch, and after every reconnect,

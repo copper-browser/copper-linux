@@ -1481,6 +1481,8 @@ impl<P: Platform> Shell<P> {
         if self.0.shut.get() {
             return;
         }
+        // Deleted in the last second: still told to Copper Cloud next launch.
+        crate::cloud::take_local_edits(self);
         self.save_now();
         self.0.shut.set(true);
         for t in self.0.timers.borrow_mut().drain(..) {

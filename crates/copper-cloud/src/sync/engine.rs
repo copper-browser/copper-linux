@@ -1465,6 +1465,15 @@ impl SyncEngine {
         }
     }
 
+    /// The person deleted spaces here: from the ids `before` to `after`, as
+    /// in [`Self::local_edit`]. Only these go from the document
+    /// ([`intent::record_spaces`]).
+    pub fn local_spaces(&self, before: &[String], after: &[String]) {
+        if self.with(|s| intent::record_spaces(&mut s.saved.intents, before, after)) {
+            self.save_state();
+        }
+    }
+
     /// The spaces publish or apply held for the person, if any.
     pub fn held(&self) -> Option<Held> {
         self.with(|s| s.held)
@@ -4219,5 +4228,56 @@ mod tests {
             })
             .unwrap();
         assert_eq!(reads, 3, "the kept tabs, the spaces and the folders");
+    }
+
+    // MARK: spaces missing here
+
+    #[test]
+    fn a_lost_session_deletes_no_spaces_and_one_deleted_by_hand_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = browser(vec![
+            tab("a", HOME, "https://a.test/", None, None),
+            tab("w", WORK, "https://w.test/", None, None),
+        ]);
+        let e = launch(dir.path(), &b);
+        let server = e.build_spaces(None).unwrap().normalized();
+        synced(&e, 1, &server);
+        drop(e);
+        let names =
+            |spaces: &[Space]| -> Vec<String> { spaces.iter().map(|s| s.name.clone()).collect() };
+
+        // session.json is gone, cloud-sync.json is not: one new space.
+        const NEW: &str = "C0000000-0000-4000-8000-00000000000C";
+        b.edit(|s| {
+            s.spaces = vec![space(NEW, "New")];
+            s.kept.clear();
+        });
+        let e = launch(dir.path(), &b);
+        let out = e.outgoing_spaces(Some(&server)).unwrap().normalized();
+        assert_eq!(names(&out.spaces), ["Home", "Work", "New"]);
+        assert_eq!(out.tabs, server.tabs);
+        // Applying it brings the spaces and their tabs back here.
+        e.apply_spaces(&out, Some(&server)).unwrap();
+        let here = b.snapshot();
+        assert_eq!(names(&here.spaces), ["Home", "Work", "New"]);
+        assert_eq!(here.kept.len(), 2);
+        synced(&e, 2, &out);
+
+        // Work deleted by hand, offline, and Copper quit: it still goes.
+        let ids = |b: &MemoryBrowser| -> Vec<String> {
+            b.snapshot().spaces.into_iter().map(|s| s.id).collect()
+        };
+        let (before, kept) = (ids(&b), b.snapshot().kept);
+        b.remove_space(WORK);
+        e.local_edit(&kept, &b.snapshot().kept, &[], &[]);
+        e.local_spaces(&before, &ids(&b));
+        drop(e);
+        let e = launch(dir.path(), &b);
+        let gone = e.outgoing_spaces(Some(&out)).unwrap().normalized();
+        assert_eq!(names(&gone.spaces), ["Home", "New"]);
+        assert_eq!(gone.tabs.len(), 1);
+        // The server has it: nothing left to say.
+        e.intents_sent(Domain::Spaces, e.intents_upto());
+        assert!(e.with(|s| s.saved.intents.is_empty()));
     }
 }
