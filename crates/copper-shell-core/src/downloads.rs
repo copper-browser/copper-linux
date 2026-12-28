@@ -465,12 +465,21 @@ fn folder_name(dir: &Path) -> String {
     file_name(dir)
 }
 
-/// The partial file a failed download leaves (WebKit's intermediate file,
-/// or the destination itself).
-fn remove_partial(path: &Path) {
+/// The partial files a failed download may leave: WebKit's intermediate file,
+/// or the destination itself. WebView2 (`swaps`) keeps a file of its own and
+/// puts it at the destination only once it is whole, so until then what is
+/// there is the user's: the file they chose to replace.
+fn partials(path: &Path, swaps: bool) -> Vec<PathBuf> {
+    if swaps {
+        return Vec::new();
+    }
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(".wkdownload");
-    for p in [PathBuf::from(tmp), path.to_path_buf()] {
+    vec![PathBuf::from(tmp), path.to_path_buf()]
+}
+
+fn remove_partial(path: &Path) {
+    for p in partials(path, cfg!(windows)) {
         if p.is_file() {
             let _ = std::fs::remove_file(&p);
         }
@@ -496,6 +505,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failed_replace_leaves_the_file_it_was_to_replace() {
+        let old = Path::new("/d/report.pdf");
+        assert!(partials(old, true).is_empty());
+        assert!(partials(old, false).contains(&old.to_path_buf()));
+    }
+
+    #[test]
     fn names_from_addresses() {
         assert_eq!(name_from_url("http://127.0.0.1:8766/big?mb=20"), "big");
         assert_eq!(name_from_url("https://x.test/a%20b.pdf"), "a b.pdf");
@@ -504,6 +520,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn partial_files_go() {
         let dir = std::env::temp_dir().join(format!("copper-dl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

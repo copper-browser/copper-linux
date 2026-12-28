@@ -166,8 +166,7 @@ fn history_syncs() -> bool {
 
 /// Every address, here and — while history syncs — on Copper Cloud.
 pub fn clear_history(shell: &Shell) {
-    shell.history_mut().clear();
-    shell.history_changed();
+    shell.clear_history();
     crate::cloud::history_cleared();
     shell.toast("History cleared");
     crate::features::panels::refresh(shell, "history");

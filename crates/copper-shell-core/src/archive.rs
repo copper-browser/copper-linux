@@ -5,11 +5,13 @@
 //! Cleaned ([`crate::cleaned`]).
 //!
 //! Never the row on screen, a pin, a Saved row (a row in a folder is
-//! saved), a blank tab or a canvas. Swept on launch, every half hour, and
+//! saved), a blank tab or a canvas; nor one that is busy ([`idle`]) or holds
+//! something typed. Swept on launch, every half hour, and
 //! when a space comes on screen — only the current space, so the spaces you
 //! are not looking at are not swept behind your back
 //! ([`crate::Shell::archive_today`]).
 
+use crate::sleep::Keep;
 use copper_core::browser::Tab;
 use copper_core::{TabId, UnixTime};
 use std::time::Duration;
@@ -30,9 +32,33 @@ pub fn stale(t: &Tab, active: Option<&TabId>, now: UnixTime, hours: f64) -> bool
         && now.0 - t.seen.0 > hours * 3600.0
 }
 
+/// Nothing is going on in the tab that closing it would lose: only a page
+/// free to sleep, or one asleep already, goes (`keep`:
+/// [`crate::Shell::keeps_awake`]).
+pub fn idle(keep: Option<Keep>) -> bool {
+    matches!(keep, None | Some(Keep::Asleep | Keep::NoPage))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_tab_stays() {
+        assert!(idle(None) && idle(Some(Keep::Asleep)) && idle(Some(Keep::NoPage)));
+        for busy in [
+            Keep::Audio,
+            Keep::Call,
+            Keep::Downloading,
+            Keep::Agent,
+            Keep::Loading,
+            Keep::Private,
+            Keep::OnScreen,
+            Keep::Opener,
+        ] {
+            assert!(!idle(Some(busy)), "{busy:?}");
+        }
+    }
 
     fn tab(url: &str, hours_ago: f64, now: UnixTime) -> Tab {
         Tab {

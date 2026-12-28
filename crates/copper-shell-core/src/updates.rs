@@ -6,7 +6,7 @@
 //! when it names a newer version it says "Copper X is available" once, with
 //! a Download button that opens the release page. It never replaces files:
 //! the package manager (or the installer) owns them. When something else
-//! installs updates ([`Channel::managed`]: Flatpak) it does not look at all.
+//! installs updates ([`Channel::managed`]) it does not look at all.
 //!
 //! `COPPER_UPDATE_FEED` points the check elsewhere (tests); only then is
 //! plain `http` accepted. What was last seen lives in `updates.json`.
@@ -44,7 +44,7 @@ pub struct Channel {
     pub tag_page: &'static str,
     /// The system in the `User-Agent` (`Copper/x (Linux)`).
     pub system: &'static str,
-    /// Something else installs updates (Flatpak): Copper does not look.
+    /// Something else installs updates (a store): Copper does not look.
     pub managed: fn() -> bool,
 }
 
