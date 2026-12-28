@@ -157,7 +157,9 @@ pub fn take(buffer: &mut Vec<u8>) -> Option<Request> {
         .rev()
         .find(|(n, _)| n == "content-length")
         .and_then(|(_, v)| v.parse::<usize>().ok())
-        .unwrap_or(0);
+        // No more than is ever read (413 past it): a number near the largest
+        // would overflow the sum below.
+        .map_or(0, |n| n.min(MAX_BUFFER));
     let body_start = end + 4;
     let body_end = body_start + length;
     if buffer.len() < body_end {
@@ -403,6 +405,15 @@ pub fn body_of(value: Value) -> Option<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_no_request_can_have_is_waited_for() {
+        let text = format!(
+            "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{{}}",
+            usize::MAX
+        );
+        assert_eq!(take(&mut text.into_bytes()), None);
+    }
 
     #[test]
     fn parse_requests() {

@@ -62,7 +62,7 @@ pub enum ImportError {
 
 /// Chromium's clock (microseconds since 1601-01-01) → Unix seconds.
 pub fn chromium_to_unix(micros: i64) -> Option<f64> {
-    (micros > 0).then(|| micros as f64 / 1_000_000.0 - 11_644_473_600.0)
+    (micros > 0).then_some(micros as f64 / 1_000_000.0 - 11_644_473_600.0)
 }
 
 #[cfg(test)]

@@ -316,7 +316,9 @@ fn unwrap_deep_link(text: &str) -> String {
 }
 
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    (text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix))
+    // `get`: a letter of several bytes may stand across the cut.
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
         .then(|| &text[prefix.len()..])
 }
 
@@ -600,6 +602,15 @@ mod tests {
 
     const FP: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
     const KEY: &str = "ck_Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5";
+
+    #[test]
+    fn a_wide_letter_across_a_prefix_is_no_prefix() {
+        assert_eq!(
+            strip_prefix_ignore_case("copper\u{e9}://x", "copper:"),
+            None
+        );
+        assert_eq!(strip_prefix_ignore_case("COPPER:x", "copper:"), Some("x"));
+    }
 
     #[test]
     fn link_code_round_trip() {
