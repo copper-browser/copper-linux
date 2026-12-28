@@ -132,6 +132,10 @@ pub struct SpacesIntents {
     /// Folder id (uppercase) → number: deleted here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dissolved: BTreeMap<String, u64>,
+    /// The person confirmed a bulk change: the change with this number, and
+    /// what goes up with it, is not held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<u64>,
     /// The last number given.
     #[serde(default)]
     pub seq: u64,
@@ -139,7 +143,10 @@ pub struct SpacesIntents {
 
 impl SpacesIntents {
     pub fn is_empty(&self) -> bool {
-        self.filed.is_empty() && self.removed.is_empty() && self.dissolved.is_empty()
+        self.filed.is_empty()
+            && self.removed.is_empty()
+            && self.dissolved.is_empty()
+            && self.confirmed.is_none()
     }
 
     /// Forget every intent numbered `upto` or lower: the server has them.
@@ -147,6 +154,7 @@ impl SpacesIntents {
         for m in [&mut self.filed, &mut self.removed, &mut self.dissolved] {
             m.retain(|_, n| *n > upto);
         }
+        self.confirmed = self.confirmed.filter(|n| *n > upto);
     }
 }
 

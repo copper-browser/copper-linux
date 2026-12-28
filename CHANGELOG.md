@@ -9,6 +9,13 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **A deletion you confirmed is not asked about again.** Deleting a space
+  or folder with many kept tabs asked a second time when another device had
+  just synced, or when the cloud was out of reach for a minute; dismissing
+  that question brought the space back.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.

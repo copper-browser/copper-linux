@@ -227,7 +227,8 @@ folder that still holds tabs, Copper stops and asks:
 
 - *This computer is about to unfile 12 tabs on all your devices* —
   **Sync It** sends it; **Undo Here** puts this computer back the way your
-  other devices have it. Deleting a space you confirmed is not asked again.
+  other devices have it. Deleting a space you confirmed is not asked
+  again, also when it goes up later or takes several tries.
 - *Another device unfiled 12 tabs* — **Accept** takes it here; **Keep
   Mine** keeps your folders and tabs and sends them back to the others.
 
