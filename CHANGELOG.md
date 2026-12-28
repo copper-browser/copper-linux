@@ -9,6 +9,12 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **An edit made just before another device's change arrives syncs at once.**
+  A bookmark, setting or visit from that last second stayed on this computer
+  until the next edit or reconnect.
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.

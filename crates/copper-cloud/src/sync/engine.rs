@@ -280,7 +280,6 @@ struct EState {
     history_hold: Option<(f64, f64)>,
     history_retry: Option<JoinHandle<()>>,
     forgotten: BTreeMap<String, f64>,
-    applying: bool,
     tasks: Vec<JoinHandle<()>>,
     /// The server's spaces come first: at launch, on reconnect, after a reset.
     fresh: bool,
@@ -683,12 +682,6 @@ impl SyncEngine {
         lock.lock_owned().await
     }
 
-    fn applying(&self, f: impl FnOnce()) {
-        self.with(|s| s.applying = true);
-        f();
-        self.with(|s| s.applying = false);
-    }
-
     // MARK: switches
 
     /// Sync on, and this domain switched on — whether or not anyone is
@@ -856,12 +849,9 @@ impl SyncEngine {
 
     // MARK: local changes
 
-    /// Something of this domain changed here (the app calls this on its
-    /// model's change notifications). Two quiet seconds, then push.
+    /// Something of this domain changed here (never a remote apply: the app
+    /// tells those apart). Two quiet seconds, then push.
     pub fn changed(&self, domain: Domain) {
-        if self.with(|s| s.applying) {
-            return;
-        }
         if !(self.active(domain) || (domain == Domain::Spaces && self.active(Domain::Tabs))) {
             return;
         }
@@ -1206,7 +1196,7 @@ impl SyncEngine {
                     // the next pull asks again.
                     return Ok(());
                 }
-                me.applying(|| (ops.apply)(&me, &merged, base.as_ref()));
+                (ops.apply)(&me, &merged, base.as_ref());
             }
             me.set_base(
                 name,
@@ -1325,7 +1315,7 @@ impl SyncEngine {
                         if !(ops.admit)(self, true, current.version, base.as_ref(), &merged) {
                             return Ok(());
                         }
-                        self.applying(|| (ops.apply)(self, &merged, base.as_ref()));
+                        (ops.apply)(self, &merged, base.as_ref());
                     }
                     self.set_base(
                         name,
@@ -2527,58 +2517,55 @@ impl SyncEngine {
                 .await?;
             let browser = self.inner.browser.clone();
             let mut remote_updates = vec![];
-            self.applying(|| {
-                for row in &page.entries {
-                    let payload = row.get("payload");
-                    let Some(raw) = payload.and_then(|p| p.get("url")).and_then(Value::as_str)
-                    else {
-                        continue;
-                    };
-                    let Some(url) = is_web(raw) else { continue };
-                    let title = payload
-                        .and_then(|p| p.get("title"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let when = payload
-                        .and_then(|p| p.get("visited_at"))
-                        .and_then(|v| match v {
-                            Value::Number(n) => {
-                                n.as_f64().map(|n| if n > 1e11 { n / 1000.0 } else { n })
-                            }
-                            Value::String(s) => history::parse_stamp(s),
-                            _ => None,
-                        })
-                        .or_else(|| {
-                            row.get("visited_at")
-                                .and_then(Value::as_str)
-                                .and_then(history::parse_stamp)
-                        })
-                        .unwrap_or_else(now_unix);
-                    let key = copper_core::address::history_key(&url);
-                    let have = known.get(&key).cloned();
-                    if let Some((last, _, _)) = &have
-                        && merge::same_visit(*last, when)
-                    {
-                        continue;
-                    }
-                    let count = have.as_ref().map(|h| h.1).unwrap_or(0) + 1;
-                    browser.take_visit(url.as_str(), title, count, when);
-                    let last = have.as_ref().map(|h| h.0.max(when)).unwrap_or(when);
-                    let kept_title = if title.is_empty() {
-                        have.as_ref().map(|h| h.2.clone()).unwrap_or_default()
-                    } else {
-                        title.to_string()
-                    };
-                    if when >= have.as_ref().map(|h| h.0).unwrap_or(f64::MIN) {
-                        remote_updates.push((key.clone(), when));
-                    }
-                    known.insert(key, (last, count, kept_title));
-                    merged += 1;
+            for row in &page.entries {
+                let payload = row.get("payload");
+                let Some(raw) = payload.and_then(|p| p.get("url")).and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(url) = is_web(raw) else { continue };
+                let title = payload
+                    .and_then(|p| p.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let when = payload
+                    .and_then(|p| p.get("visited_at"))
+                    .and_then(|v| match v {
+                        Value::Number(n) => {
+                            n.as_f64().map(|n| if n > 1e11 { n / 1000.0 } else { n })
+                        }
+                        Value::String(s) => history::parse_stamp(s),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        row.get("visited_at")
+                            .and_then(Value::as_str)
+                            .and_then(history::parse_stamp)
+                    })
+                    .unwrap_or_else(now_unix);
+                let key = copper_core::address::history_key(&url);
+                let have = known.get(&key).cloned();
+                if let Some((last, _, _)) = &have
+                    && merge::same_visit(*last, when)
+                {
+                    continue;
                 }
-                if !page.entries.is_empty() {
-                    browser.settle_history();
+                let count = have.as_ref().map(|h| h.1).unwrap_or(0) + 1;
+                browser.take_visit(url.as_str(), title, count, when);
+                let last = have.as_ref().map(|h| h.0.max(when)).unwrap_or(when);
+                let kept_title = if title.is_empty() {
+                    have.as_ref().map(|h| h.2.clone()).unwrap_or_default()
+                } else {
+                    title.to_string()
+                };
+                if when >= have.as_ref().map(|h| h.0).unwrap_or(f64::MIN) {
+                    remote_updates.push((key.clone(), when));
                 }
-            });
+                known.insert(key, (last, count, kept_title));
+                merged += 1;
+            }
+            if !page.entries.is_empty() {
+                browser.settle_history();
+            }
             self.with(|s| {
                 for (k, v) in remote_updates {
                     s.saved.remote.insert(k, v);
