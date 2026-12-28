@@ -535,6 +535,25 @@ impl<P: Platform> Shell<P> {
                 );
                 self.set_opener(&opened, id);
             }
+            PageEvent::AppLink(_) if crate::agents::reading(id) => {}
+            PageEvent::AppLink(url) => {
+                let question = Question {
+                    title: "Open this link in another app?".into(),
+                    detail: Some(url.chars().take(200).collect()),
+                    deny: "Cancel".into(),
+                    allow: "Open".into(),
+                };
+                let weak = self.downgrade();
+                self.view().ask(
+                    self,
+                    question,
+                    Box::new(move |yes| {
+                        if let Some(s) = weak.upgrade().filter(|_| yes) {
+                            s.view().open_outside(&url);
+                        }
+                    }),
+                );
+            }
             PageEvent::Crashed(reason) => {
                 self.uncover(id, std::time::Duration::ZERO);
                 let url = self

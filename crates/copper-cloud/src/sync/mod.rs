@@ -9,7 +9,9 @@ pub mod history;
 pub mod intent;
 pub mod merge;
 
-pub use adapter::{BrowserState, LiveKept, LocalVisit, MemoryBrowser, MemoryState};
+pub use adapter::{
+    Answer, BrowserState, LiveKept, LocalVisit, MemoryBrowser, MemoryState, NoAnswer,
+};
 pub use delete::Selector;
 pub use engine::{DeviceTabs, Domain, Held, SyncEngine, SyncState, SyncStatus};
 pub use intent::Loss;

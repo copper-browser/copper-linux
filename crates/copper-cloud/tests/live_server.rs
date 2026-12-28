@@ -789,6 +789,7 @@ async fn scenario(server: &Server) {
         ],
         groups: None,
         next_id: 0,
+        answers: None,
     }));
     let browser_b = Arc::new(MemoryBrowser::new(MemoryState {
         spaces: vec![space(HOME_B, "home")],
@@ -816,6 +817,7 @@ async fn scenario(server: &Server) {
         visits: vec![visit("https://b-only.test/", "B only", now - 100.0)],
         groups: None,
         next_id: 0,
+        answers: None,
     }));
     let engine_a = SyncEngine::new(a.clone(), browser_a.clone());
     engine_a.start();

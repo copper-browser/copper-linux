@@ -29,6 +29,10 @@ pub enum PageEvent {
     /// The page asked for a new window (`window.open`, `target=_blank`,
     /// or a middle/Ctrl-click on a link) and no new-window handler took it.
     NewWindow(NewWindowRequest),
+    /// A link the user clicked is for another app (`mailto:`, `tel:`,
+    /// `zoommtg:`…): the page stays as it is and the shell decides. Engines
+    /// that hand such links to the system themselves never send it.
+    AppLink(String),
     /// A download started by this page changed state.
     Download(DownloadEvent),
     /// `console.*` call or uncaught error (only with `PageOptions::capture_console`).
