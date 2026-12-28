@@ -235,6 +235,10 @@ Every spaces publish and apply is logged (`cloud publish|apply doc=spaces
 v=… unfiled=N removed=M folders-=K held=yes|no`), in the log and in the
 cloud's own log.
 
+A sync reads the browser through its window. If the window doesn't answer
+(frozen for 30 seconds, or closing), nothing is sent and nothing pulled is
+taken as applied; that part syncs again a few seconds later.
+
 History is not a document. New visits go up in batches. Other devices'
 visits come down from where the last pull stopped. Copper pulls at sign-in,
 at *Turn on sync*, whenever the event stream reconnects, and when another
