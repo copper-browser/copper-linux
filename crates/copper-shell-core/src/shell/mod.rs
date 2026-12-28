@@ -1469,6 +1469,19 @@ impl<P: Platform> Shell<P> {
         self.0.saver.schedule(list);
     }
 
+    /// Clear History: every place gone, here and from the disk, the backup
+    /// copy included, before this returns.
+    pub fn clear_history(&self) {
+        self.history_mut().clear();
+        let empty: Vec<copper_core::history::Visit> = Vec::new();
+        self.0
+            .saver
+            .schedule_with(copper_core::DataFile::History, move |store| {
+                store.save_forgetting(&empty)
+            });
+        self.0.saver.flush();
+    }
+
     /// Write everything now (quit, tests).
     pub fn save_now(&self) {
         self.save_soon();
