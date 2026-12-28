@@ -20,6 +20,10 @@ release dates.
   synced spaces, it told your other devices that every space was deleted. Now
   a space only goes when you delete it; the missing ones come back from the
   cloud (Mac copper-browser/Copper#328).
+- **Settings only the Mac has stay on Copper Cloud.** Changing a setting on
+  Linux erased the ones Linux doesn't know (the see-through window, the
+  right-click actions) for your Macs. They now stay, and so does anything a
+  newer Copper adds to spaces, kept tabs and folders.
 
 ## 0.8.2 — 2026-12-16
 

@@ -187,7 +187,9 @@ instance from before single sign-on answers 404, and Copper says so.
 
 **Settings that sync:** `look` (light, dark or system), `sidebar` (tabs in a
 column or a row), `glyph`, `tabs.switching`, `tabs.sleep`, `spaces.swipe`,
-`shield`, `autocorrect` and `sections.archive`.
+`shield`, `autocorrect` and `sections.archive`. Settings only another Copper
+has (the Mac's `sheer` and `menu.actions`) stay in the cloud's copy as they
+are, and so do fields a newer Copper adds to the spaces document.
 
 **Settings that never sync:** passwords and passkeys, the downloads folder,
 the sidebar width, the zoom kept for each site (`zoom.<host>`), everything in `agent.json`, model keys, Bitwarden and
