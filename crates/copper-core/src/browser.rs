@@ -736,6 +736,8 @@ impl Browser {
             None => {
                 for tid in &row.tabs {
                     self.tabs.remove(tid);
+                    // The shell drops a closed tab's page on this.
+                    self.changed(BrowserEvent::TabClosed(tid.clone()));
                 }
             }
         }
@@ -1806,6 +1808,46 @@ mod tests {
         assert!(r.pins()[0].sleeping);
         assert!(r.tab(&t).is_none(), "ids are fresh per run");
         assert_eq!(r.to_session().tabs.len(), shape.tabs.len());
+    }
+
+    #[test]
+    fn a_space_deleted_with_its_tabs_says_each_one_closed() {
+        let mut b = Browser::new();
+        let kept = b.open_tab("https://kept.test/", opts(true));
+        let gone = b.add_space("Gone");
+        b.switch_space(&gone);
+        let mut tabs = [
+            b.open_tab("https://a.test/", opts(true)),
+            b.open_tab("https://b.test/", opts(false)),
+        ];
+        b.take_events();
+        assert!(b.remove_space(&gone, None));
+        let mut closed: Vec<TabId> = b
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                BrowserEvent::TabClosed(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        closed.sort_by(|x, y| x.0.cmp(&y.0));
+        tabs.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(closed, tabs);
+        assert_eq!(b.active_id(), Some(kept.clone()));
+
+        // Kept, they move: nothing closes.
+        let other = b.add_space("Other");
+        let home = b.current_space_id().to_string();
+        b.switch_space(&other);
+        let moved = b.open_tab("https://m.test/", opts(true));
+        b.take_events();
+        assert!(b.remove_space(&other, Some(&home)));
+        assert!(
+            !b.take_events()
+                .iter()
+                .any(|e| matches!(e, BrowserEvent::TabClosed(_)))
+        );
+        assert_eq!(b.tab(&moved).unwrap().space, home);
     }
 
     #[test]
