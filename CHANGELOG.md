@@ -9,6 +9,14 @@ release dates.
 
 - **Copper looks for updates every 15 minutes**, not every six hours.
 
+### Fixed
+
+- **A lost session no longer deletes your spaces everywhere.** If Copper
+  started without its saved session (or with an old one) while Copper Cloud
+  synced spaces, it told your other devices that every space was deleted. Now
+  a space only goes when you delete it; the missing ones come back from the
+  cloud (Mac copper-browser/Copper#328).
+
 ## 0.8.2 — 2026-12-16
 
 Bitwarden passkeys.
