@@ -1197,36 +1197,29 @@ impl<P: Platform> Shell<P> {
 
     /// Close the current space's Today rows nobody has looked at inside
     /// Settings › Tabs › "Archive Today after" ([`crate::archive`]; Mac
-    /// `Sections.sweep`), the ordinary way. Returns how many went.
-    pub fn archive_today(&self) -> usize {
+    /// `Sections.sweep`), the ordinary way ([`sweep_today`]).
+    pub fn archive_today(&self) {
         let Some(hours) = self.settings().archive_after().hours() else {
-            return 0;
+            return;
         };
-        self.sweep_today(hours)
+        let weak = self.downgrade();
+        P::Loop::spawn_local(async move {
+            sweep_today(&weak, hours).await;
+        });
     }
 
-    /// Close the current space's Today rows not looked at for `hours`, each
-    /// kept a week in Recently Cleaned ([`crate::cleaned`]).
-    pub fn sweep_today(&self, hours: f64) -> usize {
+    /// The current space's Today rows not looked at for `hours` that nothing
+    /// is going on in ([`crate::archive::idle`]).
+    fn stale_today(&self, hours: f64) -> Vec<TabId> {
         let now = UnixTime::now();
-        let stale: Vec<TabId> = {
-            let b = self.browser();
-            let active = b.active_id();
-            b.row(b.current_space_id())
-                .into_iter()
-                .filter(|t| crate::archive::stale(t, active.as_ref(), now, hours))
-                .map(|t| t.id.clone())
-                .collect()
-        };
-        let space = self.browser().current_space_id().to_string();
-        self.add_cleaned(&stale, &space);
-        for id in &stale {
-            self.close(id);
-        }
-        if !stale.is_empty() {
-            tracing::info!(count = stale.len(), "archived Today rows");
-        }
-        stale.len()
+        let b = self.browser();
+        let active = b.active_id();
+        b.row(b.current_space_id())
+            .into_iter()
+            .filter(|t| crate::archive::stale(t, active.as_ref(), now, hours))
+            .filter(|t| crate::archive::idle(self.keeps_awake(&t.id)))
+            .map(|t| t.id.clone())
+            .collect()
     }
 
     /// How many loose tabs a space holds.
@@ -1834,6 +1827,49 @@ pub async fn put_to_sleep<P: Platform>(weak: &WeakShell<P>, id: TabId) -> Result
     }
     s.with_browser(|b| b.set_sleeping(&id, true));
     Ok(())
+}
+
+/// How long a page has to say whether it holds something typed.
+const ANSWER_IN: Duration = Duration::from_secs(2);
+
+/// Close the current space's Today rows not looked at for `hours`, each
+/// kept a week in Recently Cleaned ([`crate::cleaned`]). Recently Cleaned
+/// brings back an address, so a tab busy with something, or holding
+/// something typed (or a page that doesn't answer), stays. How many went.
+pub async fn sweep_today<P: Platform>(weak: &WeakShell<P>, hours: f64) -> usize {
+    use futures_util::future::{Either, join_all, select};
+    let asked: Vec<(TabId, Option<PageOf<P>>)> = {
+        let Some(s) = weak.upgrade() else { return 0 };
+        let page = |id: TabId| (id.clone(), s.page(&id));
+        s.stale_today(hours).into_iter().map(page).collect()
+    };
+    let unsaved = copper_pagejs::forms::unsaved();
+    let answers = asked.into_iter().map(|(id, page)| {
+        let unsaved = &unsaved;
+        async move {
+            let Some(page) = page else { return Some(id) };
+            let answer = std::pin::pin!(crate::forms::watch::call(&page, unsaved));
+            let late = std::pin::pin!(P::Loop::sleep(ANSWER_IN));
+            match select(answer, late).await {
+                Either::Left((typed, _)) => (typed != Ok(true)).then_some(id),
+                Either::Right(_) => None,
+            }
+        }
+    });
+    let quiet = join_all(answers).await;
+    let Some(s) = weak.upgrade() else { return 0 };
+    // Asking took a moment: one picked since stays.
+    let mut going = s.stale_today(hours);
+    going.retain(|id| quiet.iter().flatten().any(|q| q == id));
+    let space = s.browser().current_space_id().to_string();
+    s.add_cleaned(&going, &space);
+    for id in &going {
+        s.close(id);
+    }
+    if !going.is_empty() {
+        tracing::info!(count = going.len(), "archived Today rows");
+    }
+    going.len()
 }
 
 /// Why a tab couldn't be put to sleep: the window went away.

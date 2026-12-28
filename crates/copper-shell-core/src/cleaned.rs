@@ -8,6 +8,7 @@
 //! The closes themselves still go the ordinary way, so Reopen Closed Tab
 //! knows the last few as it always did.
 
+use crate::main_loop::MainLoop;
 use crate::{Platform, Shell};
 use copper_core::date::SwiftDate;
 use copper_core::{DataFile, TabId, UnixTime};
@@ -254,17 +255,21 @@ impl<P: Platform> Shell<P> {
     }
 
     /// Ctrl+Alt+K, Clean Up (Ardia's key): the Today sweep now, against the
-    /// archive window, or 12 hours while that is Never. Announces and
-    /// answers how many went.
-    pub fn clean_up(&self) -> usize {
+    /// archive window, or 12 hours while that is Never. Announces how many
+    /// went.
+    pub fn clean_up(&self) {
         let hours = self
             .settings()
             .archive_after()
             .hours()
             .unwrap_or(CLEAN_UP_HOURS);
-        let n = self.sweep_today(hours);
-        self.toast(&clean_up_words(n));
-        n
+        let weak = self.downgrade();
+        P::Loop::spawn_local(async move {
+            let n = crate::shell::sweep_today(&weak, hours).await;
+            if let Some(s) = weak.upgrade() {
+                s.toast(&clean_up_words(n));
+            }
+        });
     }
 }
 
