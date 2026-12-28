@@ -14,6 +14,7 @@
 use super::adapter::LiveKept;
 use super::merge;
 use copper_core::cloud::{KeptTab, SpacesDoc, SpacesIntents};
+use copper_core::session::Space;
 use std::collections::{HashMap, HashSet};
 
 /// More unfiled plus removed kept tabs than this in one publish or one apply
@@ -82,6 +83,20 @@ pub fn record(
     *intents != start
 }
 
+/// Spaces deleted here between two looks at their ids, as intents.
+pub fn record_spaces(intents: &mut SpacesIntents, before: &[String], after: &[String]) -> bool {
+    let start = intents.seq;
+    for old in before {
+        if !after.iter().any(|id| id.eq_ignore_ascii_case(old)) {
+            intents.seq += 1;
+            intents
+                .deleted
+                .insert(old.to_ascii_uppercase(), intents.seq);
+        }
+    }
+    intents.seq != start
+}
+
 fn same_folder(a: Option<&str>, b: Option<&str>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
@@ -95,8 +110,9 @@ fn same_folder(a: Option<&str>, b: Option<&str>) -> bool {
 /// * a kept tab's folder: this device's only with a filing intent;
 /// * a kept tab the base has and this device lacks: dropped only with a
 ///   removal intent (else the base's stays, and applying it reopens it here);
-/// * a folder the base has and this device lacks: dropped only when it was
-///   deleted here.
+/// * a folder or a space the base has and this device lacks: dropped only
+///   when it was deleted here. A lost or older `session.json` starts with
+///   one new space, which said the rest were deleted on every device.
 ///
 /// New entries go out as they are. With no base (a first sync) nothing is
 /// held back: that merge is a union anyway.
@@ -131,11 +147,22 @@ pub fn outgoing(
         .chain(local.other_pins.iter().flatten())
         .map(|t| t.key.clone())
         .collect();
-    let spaces: HashSet<String> = local
-        .spaces
-        .iter()
-        .map(|s| s.id.to_ascii_uppercase())
-        .collect();
+    let id = |s: &Space| s.id.to_ascii_uppercase();
+    let here: HashSet<String> = local.spaces.iter().map(id).collect();
+    let lost = |s: &Space| !here.contains(&id(s)) && !intents.deleted.contains_key(&id(s));
+    if base.spaces.iter().any(lost) {
+        // In the base's order, those new here after.
+        let mut mine = std::mem::take(&mut local.spaces);
+        for was in &base.spaces {
+            if let Some(i) = mine.iter().position(|s| id(s) == id(was)) {
+                local.spaces.push(mine.remove(i));
+            } else if lost(was) {
+                local.spaces.push(was.clone());
+            }
+        }
+        local.spaces.append(&mut mine);
+    }
+    let spaces: HashSet<String> = local.spaces.iter().map(id).collect();
     // A pin pinned here at the same address under another key is that pin.
     let pinned: HashSet<String> = local
         .tabs
@@ -144,24 +171,29 @@ pub fn outgoing(
         .filter(|t| t.pinned)
         .map(|t| t.url.clone())
         .collect();
-    let back = |list: &[KeptTab]| -> Vec<KeptTab> {
+    let filed = merge::pins_filed(base, &local.spaces);
+    let back = |list: &[KeptTab], filed: &[KeptTab]| -> Vec<KeptTab> {
         list.iter()
-            .filter(|was| {
+            .zip(filed)
+            .filter(|(was, _)| {
                 !mine.contains(&was.key)
                     && !intents.removed.contains_key(&was.key)
-                    // A space deleted here takes its tabs with it.
-                    && (spaces.is_empty() || spaces.contains(&was.space.to_ascii_uppercase()))
+                    // A space deleted here takes its tabs with it, not the pins.
+                    && (was.pinned
+                        || spaces.is_empty()
+                        || spaces.contains(&was.space.to_ascii_uppercase()))
                     && !(was.pinned && pinned.contains(&was.url))
             })
-            .cloned()
+            .map(|(_, filed)| filed.clone())
             .collect()
     };
-    let (back_tabs, back_extra) = (back(&base.tabs), back(base_extra));
+    let back_tabs = back(&base.tabs, &filed.tabs);
+    let back_extra = back(base_extra, filed.other_pins.as_ref().unwrap_or(&no_extra));
     local.tabs.extend(back_tabs);
     // One pin per site in `tabs`, the base's keeping its site; the others,
     // missing here or not, are the site's other pins.
     let all = std::mem::take(&mut local.tabs);
-    let prefer: HashSet<String> = base
+    let prefer: HashSet<String> = filed
         .tabs
         .iter()
         .filter(|t| t.pinned)
@@ -293,7 +325,6 @@ impl Loss {
 mod tests {
     use super::*;
     use copper_core::cloud::CloudFolder;
-    use copper_core::session::Space;
 
     const SPACE: &str = "AAAAAAAA-0000-0000-0000-000000000001";
     const APPS: &str = "F0000000-0000-0000-0000-00000000000A";

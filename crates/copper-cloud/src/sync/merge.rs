@@ -246,6 +246,27 @@ pub fn one_saved_per_address(tabs: Vec<KeptTab>) -> Vec<KeptTab> {
         .collect()
 }
 
+/// `doc` with each pin filed under a space that isn't in `spaces` filed under
+/// the first one that is: pins belong to no space, so none goes with one.
+/// Keyed by its address, as a pin made there is, so every device files it
+/// under the same key.
+pub fn pins_filed(doc: &SpacesDoc, spaces: &[Space]) -> SpacesDoc {
+    let mut doc = doc.clone();
+    let Some(first) = spaces.first() else {
+        return doc;
+    };
+    for t in doc
+        .tabs
+        .iter_mut()
+        .chain(doc.other_pins.iter_mut().flatten())
+        .filter(|t| t.pinned && !spaces.iter().any(|s| s.id.eq_ignore_ascii_case(&t.space)))
+    {
+        t.space = first.id.clone();
+        t.key = format!("{}|pin|{}|{}", first.id.to_lowercase(), site(&t.url), t.url);
+    }
+    doc
+}
+
 /// Spaces and their kept tabs.
 pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -> SpacesDoc {
     // The first sync of a second device: both have a "Home" (each made its own
@@ -263,6 +284,9 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
         &server.spaces,
         |s: &Space| uuid_key(&s.id),
     );
+    let filed = |doc: &SpacesDoc| pins_filed(doc, &spaces);
+    let (base, local, server) = (base.map(filed), &filed(local), &filed(server));
+    let base = base.as_ref();
     let alive: HashSet<String> = spaces.iter().map(|s| uuid_key(&s.id)).collect();
     let merged: Vec<KeptTab> = list(
         base.map(|b| b.tabs.as_slice()),
@@ -271,7 +295,7 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
         |t: &KeptTab| t.key.clone(),
     )
     .into_iter()
-    .filter(|t| alive.contains(&uuid_key(&t.space)))
+    .filter(|t| t.pinned || alive.contains(&uuid_key(&t.space)))
     .collect();
     // A server document without folders is an older build's: it knows
     // nothing of filing, so its blank `group`s are not unfilings.
@@ -293,10 +317,7 @@ pub fn spaces(base: Option<&SpacesDoc>, local: &SpacesDoc, server: &SpacesDoc) -
         mine,
         server.other_pins.as_ref().unwrap_or(mine),
         |t: &KeptTab| t.key.clone(),
-    )
-    .into_iter()
-    .filter(|t| alive.contains(&uuid_key(&t.space)))
-    .collect();
+    );
     let server_extra: HashSet<String> = server
         .other_pins
         .iter()
@@ -585,6 +606,14 @@ mod tests {
         }
     }
 
+    fn saved(space: &str, url: &str) -> KeptTab {
+        KeptTab {
+            key: format!("{}|saved|{}|{url}", space.to_lowercase(), site(url)),
+            pinned: false,
+            ..kept(space, url, "Saved", 0)
+        }
+    }
+
     fn doc(spaces: Vec<Space>, tabs: Vec<KeptTab>) -> SpacesDoc {
         SpacesDoc {
             groups: None,
@@ -717,12 +746,9 @@ mod tests {
     fn tabs_of_deleted_spaces_go() {
         let base = doc(
             vec![space("A", "A"), space("B", "B")],
-            vec![kept("B", "https://b.test/", "B", 0)],
+            vec![saved("B", "https://b.test/")],
         );
-        let local = doc(
-            vec![space("A", "A")],
-            vec![kept("B", "https://b.test/", "B", 0)],
-        );
+        let local = doc(vec![space("A", "A")], vec![saved("B", "https://b.test/")]);
         let server = base.clone();
         let merged = spaces(Some(&base), &local, &server);
         assert_eq!(merged.spaces.len(), 1);

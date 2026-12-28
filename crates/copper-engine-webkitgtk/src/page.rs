@@ -195,6 +195,14 @@ impl Shared {
         true
     }
 
+    /// The page went to `url`, which is another app's ([`convert::is_app_link`]):
+    /// said when someone clicked it on a page they can see, else dropped.
+    fn app_link(&self, view: &WebView, action: &webkit6::NavigationAction, url: String) {
+        if action.is_user_gesture() && !self.backstaged(view) {
+            self.sink.emit(PageEvent::AppLink(url));
+        }
+    }
+
     /// Whether a file chooser is open for this page.
     pub(crate) fn has_file_chooser(&self) -> bool {
         self.chooser.borrow().is_some()
@@ -564,10 +572,15 @@ impl WebKitPage {
         });
 
         let sh2 = sh.clone();
-        view.connect_create(move |_, action| {
+        view.connect_create(move |v, action| {
             let sh = &sh2;
+            let url = action.request().and_then(|r| r.uri()).map(String::from);
+            if url.as_deref().is_some_and(convert::is_app_link) {
+                sh.app_link(v, action, url.unwrap_or_default());
+                return None;
+            }
             let req = NewWindowRequest {
-                url: action.request().and_then(|r| r.uri()).map(String::from),
+                url,
                 user_gesture: action.is_user_gesture(),
                 frame_name: action.frame_name().map(String::from),
                 disposition: WindowDisposition::Popup,
@@ -589,15 +602,30 @@ impl WebKitPage {
 
         self.connect_backstage_popups();
 
-        let s = sh.sink.clone();
-        view.connect_decide_policy(move |_, decision, kind| match kind {
-            PolicyDecisionType::NavigationAction => {
+        let sh2 = sh.clone();
+        view.connect_decide_policy(move |v, decision, kind| match kind {
+            PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction => {
+                let s = &sh2.sink;
                 let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() else {
                     return false;
                 };
                 let Some(action) = nav.navigation_action() else {
                     return false;
                 };
+                // WebKit shows an error page for an address only another app
+                // can open. Not when Copper itself loads one (the view's
+                // address is it already): that error is the answer.
+                let url = action.request().and_then(|r| r.uri()).map(String::from);
+                if let Some(url) = url.filter(|u| convert::is_app_link(u))
+                    && v.uri().as_deref() != Some(url.as_str())
+                {
+                    decision.ignore();
+                    sh2.app_link(v, &action, url);
+                    return true;
+                }
+                if kind == PolicyDecisionType::NewWindowAction {
+                    return false;
+                }
                 let mods = gdk4::ModifierType::from_bits_truncate(action.modifiers());
                 let new_tab = action.navigation_type() == NavigationType::LinkClicked
                     && (action.mouse_button() == 2
